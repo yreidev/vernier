@@ -35,21 +35,15 @@ docker run -d \
 ### 2. Docker Compose（推荐生产使用）
 
 ```bash
-export VERNIER_IMAGE="ghcr.io/yreidev/vernier:latest"
-export ADMIN_PASSWORD="change-me-strong-password"
-docker compose up -d
+ADMIN_PASSWORD="change-me-strong-password" docker compose up -d
 ```
 
-本地源码构建启动：
-
-```bash
-ADMIN_PASSWORD="change-me-strong-password" docker compose up -d --build
-```
+> 默认拉取正式版 `ghcr.io/yreidev/vernier:latest`；尝鲜预发布版时可指定 `VERNIER_IMAGE=ghcr.io/yreidev/vernier:0.1.0-beta.1`。
 
 ### 3. Linux 原生二进制 + systemd
 
 ```bash
-sudo ./scripts/install-linux.sh --repo yreidev/vernier
+sudo ./scripts/install-linux.sh
 ```
 
 安装脚本会自动下载对应架构（`linux/amd64` 或 `linux/arm64`）压缩包、校验 `checksums.txt` SHA-256、执行 `--self-test` 预检，并配置 `/etc/vernier/vernier.env` 与 `vernier.service`。

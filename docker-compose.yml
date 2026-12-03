@@ -1,14 +1,13 @@
 services:
   vernier:
-    # For prebuilt GHCR images, set VERNIER_IMAGE=ghcr.io/yreidev/vernier:latest
-    # (or :<version> for a pinned stable / prerelease tag).
-    image: ${VERNIER_IMAGE:-vernier:local}
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        VERSION: ${VERNIER_VERSION:-0.1.0}
-        REPO_SLUG: ${VERNIER_REPO_SLUG:-yreidev/vernier}
+    image: ${VERNIER_IMAGE:-ghcr.io/yreidev/vernier:latest}
+    # Uncomment 'build' below only when building from local source (`docker compose up -d --build`):
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    #   args:
+    #     VERSION: ${VERNIER_VERSION:-0.1.0-beta.1}
+    #     REPO_SLUG: yreidev/vernier
     container_name: vernier
     restart: unless-stopped
     ports:

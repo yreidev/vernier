@@ -47,7 +47,6 @@ curl -fsS http://127.0.0.1:8080/healthz
 mkdir -p ./data && chown -R 10001:10001 ./data
 
 cat <<'EOF' > .env
-VERNIER_IMAGE=ghcr.io/yreidev/vernier:latest
 VERNIER_PORT=8080
 ADMIN_PASSWORD=your-strong-password
 UPDATE_CHECK_ENABLED=true
@@ -81,11 +80,11 @@ docker compose --profile cluster up -d
 
 ```bash
 # 安装最新稳定滚动版（latest）
-sudo ./scripts/install-linux.sh --repo yreidev/vernier
+sudo ./scripts/install-linux.sh
 
 # 安装指定正式版或预发布版
-sudo ./scripts/install-linux.sh --repo yreidev/vernier --version v0.2.0
-sudo ./scripts/install-linux.sh --repo yreidev/vernier --version v0.2.0-rc.1
+sudo ./scripts/install-linux.sh --version v0.1.0-beta.1
+sudo ./scripts/install-linux.sh --version v0.2.0
 
 # 网络受限环境可指定镜像前缀
 sudo ./scripts/install-linux.sh --repo yreidev/vernier --mirror https://ghfast.top/

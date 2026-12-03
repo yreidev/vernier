@@ -38,11 +38,11 @@ usage() {
 Vernier Linux Installer & Rollback Helper
 
 Usage:
-  install-linux.sh --repo <owner/repo> [options]
+  install-linux.sh [options]
   install-linux.sh --rollback [options]
 
 Options:
-  --repo <owner/repo>       GitHub repository slug (or set VERNIER_REPO)
+  --repo <owner/repo>       GitHub repository slug (default: yreidev/vernier)
   --version <latest|vX.Y.Z> Release tag to install (default: latest)
   --mirror <url-prefix>     Optional download mirror prefix (e.g. https://ghfast.top/)
   --bin-dir <path>          Binary install directory (default: /usr/local/bin)
