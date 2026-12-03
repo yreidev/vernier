@@ -555,3 +555,165 @@ func TestSanitizeForeignSignatures_AnthropicAndOpenAIResponses(t *testing.T) {
 		t.Fatalf("expected already-sanitized Responses payload to report changed=false")
 	}
 }
+
+func TestBridge_TranslateNonStreamResponse_CodexPlainAndWrapped(t *testing.T) {
+	b := NewBridge()
+	ctx := context.Background()
+
+	plainResp := []byte(`{
+		"id": "resp_test_123",
+		"object": "response",
+		"status": "completed",
+		"model": "gpt-5",
+		"output": [{
+			"id": "msg_1",
+			"type": "message",
+			"status": "completed",
+			"role": "assistant",
+			"content": [{"type": "output_text", "text": "PONG"}]
+		}],
+		"usage": {"input_tokens": 11, "output_tokens": 2, "total_tokens": 13}
+	}`)
+	wrappedResp := []byte(`{"type":"response.completed","response":` + string(plainResp) + `}`)
+	incompletePlainResp := []byte(`{
+		"id": "resp_test_inc",
+		"object": "response",
+		"status": "incomplete",
+		"incomplete_details": {"reason": "max_output_tokens"},
+		"model": "gpt-5",
+		"output": [{
+			"id": "msg_2",
+			"type": "message",
+			"status": "incomplete",
+			"role": "assistant",
+			"content": [{"type": "output_text", "text": "PARTIAL"}]
+		}],
+		"usage": {"input_tokens": 7, "output_tokens": 3, "total_tokens": 10}
+	}`)
+
+	cases := []struct {
+		name      string
+		inbound   domain.Protocol
+		origReq   []byte
+		payload   []byte
+		checkJSON func(t *testing.T, out []byte)
+	}{
+		{
+			name:    "OpenAIChat_plain",
+			inbound: domain.ProtocolOpenAIChat,
+			origReq: []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"Reply PONG"}]}`),
+			payload: plainResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "choices.0.message.content").String(); got != "PONG" {
+					t.Fatalf("expected choices[0].message.content=PONG, got %q body=%s", got, out)
+				}
+				if got := gjson.GetBytes(out, "usage.total_tokens").Int(); got != 13 {
+					t.Fatalf("expected usage.total_tokens=13, got %d body=%s", got, out)
+				}
+			},
+		},
+		{
+			name:    "OpenAIChat_wrapped",
+			inbound: domain.ProtocolOpenAIChat,
+			origReq: []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"Reply PONG"}]}`),
+			payload: wrappedResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "choices.0.message.content").String(); got != "PONG" {
+					t.Fatalf("expected choices[0].message.content=PONG, got %q body=%s", got, out)
+				}
+			},
+		},
+		{
+			name:    "OpenAIChat_incomplete_plain",
+			inbound: domain.ProtocolOpenAIChat,
+			origReq: []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"Reply"}]}`),
+			payload: incompletePlainResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "choices.0.message.content").String(); got != "PARTIAL" {
+					t.Fatalf("expected choices[0].message.content=PARTIAL, got %q body=%s", got, out)
+				}
+			},
+		},
+		{
+			name:    "Anthropic_plain",
+			inbound: domain.ProtocolAnthropic,
+			origReq: []byte(`{"model":"gpt-5","max_tokens":64,"messages":[{"role":"user","content":"Reply PONG"}]}`),
+			payload: plainResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "type").String(); got != "message" {
+					t.Fatalf("expected Anthropic type=message, got %q body=%s", got, out)
+				}
+				if got := gjson.GetBytes(out, "content.0.text").String(); got != "PONG" {
+					t.Fatalf("expected Anthropic content[0].text=PONG, got %q body=%s", got, out)
+				}
+			},
+		},
+		{
+			name:    "Anthropic_wrapped",
+			inbound: domain.ProtocolAnthropic,
+			origReq: []byte(`{"model":"gpt-5","max_tokens":64,"messages":[{"role":"user","content":"Reply PONG"}]}`),
+			payload: wrappedResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "content.0.text").String(); got != "PONG" {
+					t.Fatalf("expected Anthropic content[0].text=PONG, got %q body=%s", got, out)
+				}
+			},
+		},
+		{
+			name:    "Gemini_plain",
+			inbound: domain.ProtocolGemini,
+			origReq: []byte(`{"contents":[{"role":"user","parts":[{"text":"Reply PONG"}]}]}`),
+			payload: plainResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "candidates.0.content.parts.0.text").String(); got != "PONG" {
+					t.Fatalf("expected Gemini candidates[0].content.parts[0].text=PONG, got %q body=%s", got, out)
+				}
+			},
+		},
+		{
+			name:    "Gemini_wrapped",
+			inbound: domain.ProtocolGemini,
+			origReq: []byte(`{"contents":[{"role":"user","parts":[{"text":"Reply PONG"}]}]}`),
+			payload: wrappedResp,
+			checkJSON: func(t *testing.T, out []byte) {
+				t.Helper()
+				if got := gjson.GetBytes(out, "candidates.0.content.parts.0.text").String(); got != "PONG" {
+					t.Fatalf("expected Gemini candidates[0].content.parts[0].text=PONG, got %q body=%s", got, out)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			transReq, err := b.TranslateRequest(ctx, tc.inbound, domain.ProtocolOpenAIResponses, "gpt-5", tc.origReq, true)
+			if err != nil {
+				t.Fatalf("TranslateRequest(%s) error: %v", tc.inbound, err)
+			}
+			out, err := b.TranslateNonStreamResponse(ctx, domain.ProtocolOpenAIResponses, tc.inbound, "gpt-5", tc.origReq, transReq, tc.payload)
+			if err != nil {
+				t.Fatalf("TranslateNonStreamResponse(%s) error: %v", tc.inbound, err)
+			}
+			if len(out) == 0 || !gjson.ValidBytes(out) {
+				t.Fatalf("expected valid non-empty JSON translation, got %q", out)
+			}
+			tc.checkJSON(t, out)
+		})
+	}
+
+	// Untranslatable payload must fail loudly instead of returning empty bytes without error.
+	chatReq := []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	transReq, err := b.TranslateRequest(ctx, domain.ProtocolOpenAIChat, domain.ProtocolOpenAIResponses, "gpt-5", chatReq, true)
+	if err != nil {
+		t.Fatalf("TranslateRequest error: %v", err)
+	}
+	if out, err := b.TranslateNonStreamResponse(ctx, domain.ProtocolOpenAIResponses, domain.ProtocolOpenAIChat, "gpt-5", chatReq, transReq, []byte(`{"unexpected":true}`)); err == nil || len(out) > 0 {
+		t.Fatalf("expected explicit error for untranslatable Codex payload, got err=%v out=%q", err, out)
+	}
+}

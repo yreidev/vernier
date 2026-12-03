@@ -18,6 +18,7 @@ import (
 	"github.com/failsafe-go/failsafe-go/hedgepolicy"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/yreidev/vernier/internal/domain"
 	"github.com/yreidev/vernier/internal/health"
@@ -735,13 +736,22 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 				}
 			}
 
+			// Many openai_responses (Codex) upstreams reject stream=false or return
+			// non-standard non-stream JSON. Force stream=true upstream for non-stream
+			// generation requests routed to openai_responses and synthesize JSON from SSE.
+			synthesizeResponsesNonStream := !req.Stream && isGenerationOperation(req.Operation) && cand.Upstream.Protocol == domain.ProtocolOpenAIResponses
+			upstreamStream := req.Stream || synthesizeResponsesNonStream
+
 			buildOutBody := func(inputBody []byte) ([]byte, error) {
 				var body []byte
 				var err error
 				if cand.Upstream.Protocol == req.InboundProtocol {
 					body, err = protocol.RewriteModelPassthrough(inputBody, req.RequestedModel, cand.UpstreamModel)
+					if err == nil && synthesizeResponsesNonStream {
+						body, err = sjson.SetBytes(body, "stream", true)
+					}
 				} else {
-					body, err = e.bridge.TranslateRequest(attemptCtx, req.InboundProtocol, cand.Upstream.Protocol, cand.UpstreamModel, inputBody, req.Stream)
+					body, err = e.bridge.TranslateRequest(attemptCtx, req.InboundProtocol, cand.Upstream.Protocol, cand.UpstreamModel, inputBody, upstreamStream)
 				}
 				if err != nil {
 					return nil, err
@@ -766,7 +776,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 				return nil, ce
 			}
 
-			targetURL := protocol.BuildUpstreamURL(cand.Upstream, cand.UpstreamModel, req.Operation, req.Stream)
+			targetURL := protocol.BuildUpstreamURL(cand.Upstream, cand.UpstreamModel, req.Operation, upstreamStream)
 			headers := protocol.BuildUpstreamHeaders(cand.Upstream, cand.Key.SecretPlain, req.Headers)
 			protocol.ApplyHeaderOverrides(headers, headerOverrides, headerDeletes)
 
@@ -951,8 +961,15 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 				return outcome, nil
 			}
 
-			// Non-streaming HTTP 200 validation.
-			gns, gateErr := e.gate.ValidateNonStream(attemptCtx, cand.Upstream.Protocol, rawResp.Body, rawResp.Header, req.Operation, gateTimeout, attemptStart)
+			// Non-streaming HTTP 200 validation (or SSE-to-non-stream synthesis when
+			// forcing stream=true against an openai_responses upstream).
+			var gns *GatedNonStream
+			var gateErr *ClassifiedError
+			if synthesizeResponsesNonStream {
+				gns, gateErr = e.gate.CollectResponsesStreamAsNonStream(attemptCtx, cand.Upstream.Protocol, rawResp.Body, rawResp.Header, req.Operation, gateTimeout, attemptStart)
+			} else {
+				gns, gateErr = e.gate.ValidateNonStream(attemptCtx, cand.Upstream.Protocol, rawResp.Body, rawResp.Header, req.Operation, gateTimeout, attemptStart)
+			}
 			if gateErr != nil {
 				if errors.Is(gateErr.Cause, context.Canceled) && (exec.IsCanceled() || ctx.Err() != nil) {
 					if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
@@ -1345,6 +1362,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 		usage = protocol.ExtractUsage(winner.cand.Upstream.Protocol, winner.nonStream.Body)
 
 		outBytes := winner.nonStream.Body
+		translationFailed := false
 		if !res.IsPassthrough {
 			translated, err := e.bridge.TranslateNonStreamResponse(
 				ctx,
@@ -1355,19 +1373,30 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 				winner.translatedReq,
 				winner.nonStream.Body,
 			)
-			if err != nil {
+			if err != nil || len(translated) == 0 {
+				if err == nil {
+					err = fmt.Errorf("empty non-stream translation from %s to %s", winner.cand.Upstream.Protocol, req.InboundProtocol)
+				}
 				relayErr = err
-			} else if len(translated) > 0 {
+				translationFailed = true
+				res.StatusCode = http.StatusBadGateway
+				res.ErrorClass = domain.ErrClassServerOrTransport
+				res.ErrorMessage = err.Error()
+				res.Err = err
+				writeGatewayError(w, req.InboundProtocol, http.StatusBadGateway, "translation_error", err.Error())
+			} else {
 				outBytes = translated
 				usage.Merge(protocol.ExtractUsage(req.InboundProtocol, outBytes))
 			}
 		}
 
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, writeErr := w.Write(outBytes)
-		if relayErr == nil {
-			relayErr = writeErr
+		if !translationFailed {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, writeErr := w.Write(outBytes)
+			if relayErr == nil {
+				relayErr = writeErr
+			}
 		}
 	}
 
@@ -2306,6 +2335,15 @@ func buildProbePayload(proto domain.Protocol, model string) []byte {
 			"messages":   []map[string]any{{"role": "user", "content": "hi"}},
 		})
 		return b
+	}
+}
+
+func isGenerationOperation(op string) bool {
+	switch strings.ToLower(strings.TrimSpace(op)) {
+	case "messages", "chat", "responses", "generate":
+		return true
+	default:
+		return false
 	}
 }
 

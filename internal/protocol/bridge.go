@@ -10,6 +10,7 @@ import (
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator/builtin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"github.com/tiktoken-go/tokenizer"
 
 	"github.com/yreidev/vernier/internal/domain"
@@ -121,15 +122,40 @@ func (b *Bridge) TranslateNonStreamResponse(ctx context.Context, upstream, inbou
 		return respBody, nil
 	}
 	inboundFmt, upstreamFmt := b.resolveFormatPair(inbound, upstream)
+	body := respBody
+	// CLIProxyAPI's FormatCodex non-stream translators expect an SSE-style wrapper
+	// `{"type":"response.completed"|"response.incomplete","response":{...}}`.
+	// Direct /v1/responses upstreams omit that wrapper, so synthesize it before translating.
+	if upstreamFmt == sdktranslator.FormatCodex {
+		root := gjson.ParseBytes(respBody)
+		if root.Get("type").String() == "" && (root.Get("object").String() == "response" || root.Get("output").IsArray()) {
+			evType := "response.completed"
+			if root.Get("status").String() == "incomplete" {
+				evType = "response.incomplete"
+			}
+			wrapped, wErr := sjson.SetBytes([]byte("{}"), "type", evType)
+			if wErr != nil {
+				return nil, fmt.Errorf("protocol bridge: wrap codex non-stream type: %w", wErr)
+			}
+			wrapped, wErr = sjson.SetRawBytes(wrapped, "response", bytes.TrimSpace(respBody))
+			if wErr != nil {
+				return nil, fmt.Errorf("protocol bridge: wrap codex non-stream body: %w", wErr)
+			}
+			body = wrapped
+		}
+	}
 	var param any
 	env, err := b.pipeline.TranslateResponse(ctx, upstreamFmt, inboundFmt, sdktranslator.ResponseEnvelope{
 		Format: upstreamFmt,
 		Model:  model,
 		Stream: false,
-		Body:   respBody,
+		Body:   body,
 	}, originalReq, translatedReq, &param)
 	if err != nil {
 		return nil, err
+	}
+	if len(bytes.TrimSpace(env.Body)) == 0 {
+		return nil, fmt.Errorf("protocol bridge: empty translated non-stream response from %s to %s", upstream, inbound)
 	}
 	return env.Body, nil
 }

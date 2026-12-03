@@ -1977,3 +1977,151 @@ func TestPhaseD_ProxyRealtimeWS_LoopbackFailoverAndZeroLeak(t *testing.T) {
 		t.Fatalf("unexpected FlowObserver lifecycle for WS: starts=%d updates=%d finishes=%+v", len(flow.starts), len(flow.updates), flow.finishes)
 	}
 }
+
+func TestEngine_NonStreamCodexSynthesisAndBridgeTranslation(t *testing.T) {
+	streamOnlyHandler := func(respID, text string, seenStream *atomic.Bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			reqBody, _ := io.ReadAll(r.Body)
+			if !gjson.GetBytes(reqBody, "stream").Bool() {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":{"message":"Stream must be set to true"}}`)
+				return
+			}
+			if seenStream != nil {
+				seenStream.Store(true)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":%q,\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n", respID)
+			fmt.Fprintf(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", text)
+			fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":%q,\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-5\",\"output\":[{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":%q}]}],\"usage\":{\"input_tokens\":15,\"output_tokens\":3,\"total_tokens\":18}}}\n\n", respID, text)
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}
+	}
+
+	// 1. Inbound OpenAI Chat (stream:false) -> stream-only Codex upstream -> OpenAI Chat JSON.
+	t.Run("OpenAIChat_to_stream_only_Codex", func(t *testing.T) {
+		var sawStream atomic.Bool
+		srv := httptest.NewServer(streamOnlyHandler("resp_sse_chat", "PONG", &sawStream))
+		defer srv.Close()
+
+		inf := newMockInflight()
+		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: inf})
+		cand := makeCandidate("u-codex-1", "k-codex-1", srv.URL, domain.ProtocolOpenAIResponses, "gpt-5")
+		cand.IsPassthrough = false
+
+		rec := newTrackingRecorder()
+		res := eng.Execute(context.Background(), rec, ExecRequest{
+			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
+			InboundProtocol: domain.ProtocolOpenAIChat,
+			RequestedModel:  "gpt-5",
+			Operation:       "chat",
+			Stream:          false,
+			RawBody:         []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"Reply PONG"}]}`),
+			Candidates:      []domain.Candidate{cand},
+		})
+		if res.Err != nil || res.StatusCode != http.StatusOK || !sawStream.Load() {
+			t.Fatalf("expected HTTP 200 with forced upstream stream, got status=%d sawStream=%v err=%v body=%s", res.StatusCode, sawStream.Load(), res.Err, rec.Body.String())
+		}
+		if got := gjson.GetBytes(rec.Body.Bytes(), "choices.0.message.content").String(); got != "PONG" {
+			t.Fatalf("expected choices[0].message.content=PONG, got %q body=%s", got, rec.Body.String())
+		}
+		if res.InputTokens != 15 || res.OutputTokens != 3 {
+			t.Fatalf("expected usage 15/3, got in=%d out=%d", res.InputTokens, res.OutputTokens)
+		}
+		if inf.TotalActive() != 0 {
+			t.Fatalf("leaked inflight lease: %d", inf.TotalActive())
+		}
+	})
+
+	// 2. Inbound OpenAI Responses (stream:false, passthrough) -> stream-only Codex upstream -> canonical Responses JSON.
+	t.Run("OpenAIResponses_passthrough_to_stream_only_Codex", func(t *testing.T) {
+		var sawStream atomic.Bool
+		srv := httptest.NewServer(streamOnlyHandler("resp_sse_pass", "PASS_OK", &sawStream))
+		defer srv.Close()
+
+		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight()})
+		cand := makeCandidate("u-codex-2", "k-codex-2", srv.URL, domain.ProtocolOpenAIResponses, "gpt-5")
+		cand.IsPassthrough = true
+
+		rec := newTrackingRecorder()
+		res := eng.Execute(context.Background(), rec, ExecRequest{
+			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
+			InboundProtocol: domain.ProtocolOpenAIResponses,
+			RequestedModel:  "gpt-5",
+			Operation:       "responses",
+			Stream:          false,
+			RawBody:         []byte(`{"model":"gpt-5","input":"hi"}`),
+			Candidates:      []domain.Candidate{cand},
+		})
+		if res.Err != nil || res.StatusCode != http.StatusOK || !sawStream.Load() {
+			t.Fatalf("expected HTTP 200 with forced upstream stream, got status=%d sawStream=%v err=%v body=%s", res.StatusCode, sawStream.Load(), res.Err, rec.Body.String())
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.Contains(got, "application/json") {
+			t.Fatalf("expected application/json Content-Type, got %q", got)
+		}
+		if got := gjson.GetBytes(rec.Body.Bytes(), "object").String(); got != "response" {
+			t.Fatalf("expected object=response, got %q body=%s", got, rec.Body.String())
+		}
+		if got := gjson.GetBytes(rec.Body.Bytes(), "output.0.content.0.text").String(); got != "PASS_OK" {
+			t.Fatalf("expected output[0].content[0].text=PASS_OK, got %q body=%s", got, rec.Body.String())
+		}
+		if res.InputTokens != 15 || res.OutputTokens != 3 {
+			t.Fatalf("expected usage 15/3, got in=%d out=%d", res.InputTokens, res.OutputTokens)
+		}
+	})
+
+	// 3. Inbound OpenAI Chat (stream:false) -> application/json openai_responses upstream -> OpenAI Chat JSON.
+	t.Run("OpenAIChat_to_JSON_OpenAIResponses", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"id":"resp_json_1","object":"response","status":"completed","model":"gpt-5","output":[{"id":"msg_1","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"JSON_OK"}]}],"usage":{"input_tokens":9,"output_tokens":4,"total_tokens":13}}`)
+		}))
+		defer srv.Close()
+
+		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight()})
+		cand := makeCandidate("u-resp-json", "k-resp-json", srv.URL, domain.ProtocolOpenAIResponses, "gpt-5")
+		cand.IsPassthrough = false
+
+		rec := newTrackingRecorder()
+		res := eng.Execute(context.Background(), rec, ExecRequest{
+			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
+			InboundProtocol: domain.ProtocolOpenAIChat,
+			RequestedModel:  "gpt-5",
+			Operation:       "chat",
+			Stream:          false,
+			RawBody:         []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"Reply JSON_OK"}]}`),
+			Candidates:      []domain.Candidate{cand},
+		})
+		if res.Err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("expected HTTP 200, got status=%d err=%v body=%s", res.StatusCode, res.Err, rec.Body.String())
+		}
+		if got := gjson.GetBytes(rec.Body.Bytes(), "choices.0.message.content").String(); got != "JSON_OK" {
+			t.Fatalf("expected choices[0].message.content=JSON_OK, got %q body=%s", got, rec.Body.String())
+		}
+		if res.InputTokens != 9 || res.OutputTokens != 4 {
+			t.Fatalf("expected usage 9/4, got in=%d out=%d", res.InputTokens, res.OutputTokens)
+		}
+	})
+
+	// 4. CollectResponsesStreamAsNonStream surfaces retryable gate error if SSE terminates before response.completed.
+	t.Run("CollectResponsesStreamAsNonStream_missing_completed_returns_retryable", func(t *testing.T) {
+		gate := NewContentGate(GateConfig{})
+		sseBody := "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"half\"}\n\ndata: [DONE]\n\n"
+		hdr := make(http.Header)
+		hdr.Set("Content-Type", "text/event-stream")
+		_, ce := gate.CollectResponsesStreamAsNonStream(
+			context.Background(),
+			domain.ProtocolOpenAIResponses,
+			io.NopCloser(strings.NewReader(sseBody)),
+			hdr,
+			"responses",
+			2*time.Second,
+			time.Now(),
+		)
+		if ce == nil || !ce.Retryable || ce.GateVerdict != GateVerdictNonStreamInvalid {
+			t.Fatalf("expected retryable GateVerdictNonStreamInvalid error, got %+v", ce)
+		}
+	})
+}

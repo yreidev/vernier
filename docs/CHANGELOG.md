@@ -5,6 +5,15 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.4] - 2026-12-03
+
+修复 `openai_responses`（`FormatCodex`）上游非流式请求兼容性与跨协议响应翻译失败兜底逻辑。
+
+### 协议桥接与非流式兼容
+- **仅流式 Codex 上游非流式生成合成**：`Engine.Execute` 与 `ContentGate.CollectResponsesStreamAsNonStream` 对非流式生成类请求路由至 `openai_responses` 上游时强制设置 `stream: true` 发起上游调用，在首包门控下读取 SSE 事件流并从 `response.completed` / `response.incomplete` 聚合还原标准 Responses JSON。
+- **Codex 非流式响应自动包装与显式报错**：`Bridge.TranslateNonStreamResponse` 自动将无外层 `type` 包装的直接 Responses JSON 包装为 `response.completed` / `response.incomplete` 后再交由下游协议翻译器处理，并对空翻译结果返回显式错误。
+- **非透传非流式翻译失败明确返回 `502`**：`Engine.Execute` 在非透传非流式翻译失败或返回空体时通过 `writeGatewayError` 返回 HTTP `502`（`translation_error`），不再泄漏未翻译原始上游响应。
+
 ## [0.1.0-beta.3] - 2026-12-03
 
 重构双因子真实进货成本倍率模型，并全面升级大规模多路由分组控制台扩展性。

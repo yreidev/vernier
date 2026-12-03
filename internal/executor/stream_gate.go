@@ -817,3 +817,235 @@ func formatRawSSEEvent(ev sse.Event) []byte {
 	buf.WriteByte('\n')
 	return buf.Bytes()
 }
+
+// CollectResponsesStreamAsNonStream executes a non-streaming gate check against an
+// openai_responses upstream that received stream=true (required by Codex/stream-only
+// upstreams). If the upstream responds with JSON rather than SSE, it delegates to
+// ValidateNonStream. Otherwise it reads SSE events, guards first-content latency with
+// firstContentTimeout, collects the terminal response.completed / response.incomplete
+// payload, and returns it as a validated GatedNonStream.
+func (g *ContentGate) CollectResponsesStreamAsNonStream(
+	ctx context.Context,
+	upstreamProto domain.Protocol,
+	body io.ReadCloser,
+	headers http.Header,
+	operation string,
+	firstContentTimeout time.Duration,
+	startTime time.Time,
+) (*GatedNonStream, *ClassifiedError) {
+	ct := strings.ToLower(strings.TrimSpace(headers.Get("Content-Type")))
+	if strings.Contains(ct, "application/json") || (ct != "" && !strings.Contains(ct, "event-stream")) {
+		return g.ValidateNonStream(ctx, upstreamProto, body, headers, operation, firstContentTimeout, startTime)
+	}
+	if body == nil {
+		return nil, &ClassifiedError{
+			Class:       domain.ErrClassFake200EmptyStream,
+			StatusCode:  http.StatusOK,
+			Retryable:   true,
+			GateVerdict: GateVerdictEmptyStream,
+			Message:     "upstream returned empty response body",
+		}
+	}
+
+	if firstContentTimeout <= 0 {
+		firstContentTimeout = 15 * time.Second
+	}
+
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	defer body.Close()
+
+	evCh := make(chan sse.Event)
+	errCh := make(chan error, 1)
+
+	go func() {
+		defer close(evCh)
+		for ev, err := range sse.Read(body, &sse.ReadConfig{MaxEventSize: g.cfg.MaxBufferBytes}) {
+			if err != nil {
+				select {
+				case errCh <- err:
+				default:
+				}
+				return
+			}
+			select {
+			case evCh <- ev:
+			case <-stopCh:
+				return
+			}
+		}
+		select {
+		case errCh <- io.EOF:
+		default:
+		}
+	}()
+
+	timer := time.NewTimer(firstContentTimeout)
+	defer timer.Stop()
+	timerCh := timer.C
+
+	var ttft time.Duration
+	gotFirstContent := false
+	prebufCount := 0
+	prebufBytes := 0
+	var finalResp []byte
+
+	finishWithFinal := func() (*GatedNonStream, *ClassifiedError) {
+		if len(finalResp) == 0 {
+			verdict := GateVerdictEmptyStream
+			msg := "upstream closed stream without emitting valid content"
+			if gotFirstContent {
+				verdict = GateVerdictNonStreamInvalid
+				msg = "upstream stream ended before response.completed"
+			}
+			return nil, &ClassifiedError{
+				Class:       domain.ErrClassFake200EmptyStream,
+				StatusCode:  http.StatusOK,
+				Retryable:   true,
+				GateVerdict: verdict,
+				Message:     msg,
+			}
+		}
+		trimmed := bytes.TrimSpace(finalResp)
+		if !gjson.ValidBytes(trimmed) || !IsValidNonStreamJSON(upstreamProto, operation, gjson.ParseBytes(trimmed)) {
+			return nil, &ClassifiedError{
+				Class:       domain.ErrClassFake200EmptyStream,
+				StatusCode:  http.StatusOK,
+				Retryable:   true,
+				GateVerdict: GateVerdictNonStreamInvalid,
+				Message:     "collected Responses payload failed structural gate validation",
+			}
+		}
+		if ttft == 0 {
+			ttft = time.Since(startTime)
+		}
+		return &GatedNonStream{
+			UpstreamProtocol: upstreamProto,
+			Body:             trimmed,
+			Headers:          headers.Clone(),
+			TTFT:             ttft,
+		}, nil
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, &ClassifiedError{
+				Class:     domain.ErrClassServerOrTransport,
+				Retryable: true,
+				Cause:     ctx.Err(),
+				Message:   "context canceled while collecting non-stream SSE response",
+			}
+
+		case <-timerCh:
+			return nil, &ClassifiedError{
+				Class:       domain.ErrClassFake200EmptyStream,
+				StatusCode:  http.StatusOK,
+				Retryable:   true,
+				GateVerdict: GateVerdictFirstContentTimeout,
+				Message:     fmt.Sprintf("upstream did not emit valid content within %s", firstContentTimeout),
+			}
+
+		case err := <-errCh:
+			if err == nil || errors.Is(err, io.EOF) {
+				return finishWithFinal()
+			}
+			return nil, &ClassifiedError{
+				Class:       domain.ErrClassFake200EmptyStream,
+				StatusCode:  http.StatusOK,
+				Retryable:   true,
+				GateVerdict: GateVerdictDecodeError,
+				Cause:       err,
+				Message:     fmt.Sprintf("SSE read error during non-stream collection: %v", err),
+			}
+
+		case ev, ok := <-evCh:
+			if !ok {
+				// Drain errCh non-blockingly so real SSE decode errors aren't masked by closed evCh.
+				select {
+				case err := <-errCh:
+					if err != nil && !errors.Is(err, io.EOF) {
+						return nil, &ClassifiedError{
+							Class:       domain.ErrClassFake200EmptyStream,
+							StatusCode:  http.StatusOK,
+							Retryable:   true,
+							GateVerdict: GateVerdictDecodeError,
+							Cause:       err,
+							Message:     fmt.Sprintf("SSE read error during non-stream collection: %v", err),
+						}
+					}
+				default:
+				}
+				return finishWithFinal()
+			}
+
+			if msg, isErr := detectEmbeddedStreamError(ev); isErr {
+				return nil, &ClassifiedError{
+					Class:       domain.ErrClassFake200EmptyStream,
+					StatusCode:  http.StatusOK,
+					Retryable:   true,
+					GateVerdict: GateVerdictEmbeddedError,
+					Message:     msg,
+				}
+			}
+
+			data := strings.TrimSpace(ev.Data)
+			if data == "[DONE]" {
+				return finishWithFinal()
+			}
+
+			if !gotFirstContent {
+				if IsValidStreamEvent(upstreamProto, ev) {
+					gotFirstContent = true
+					ttft = time.Since(startTime)
+					if !timer.Stop() {
+						select {
+						case <-timer.C:
+						default:
+						}
+					}
+					timerCh = nil
+				} else {
+					prebufBytes += len(ev.Type) + len(ev.Data)
+					prebufCount++
+					if prebufBytes > g.cfg.MaxBufferBytes {
+						return nil, &ClassifiedError{
+							Class:       domain.ErrClassFake200EmptyStream,
+							StatusCode:  http.StatusOK,
+							Retryable:   true,
+							GateVerdict: GateVerdictBufferOverflow,
+							Message:     fmt.Sprintf("prebuffer exceeded %d bytes before valid content", g.cfg.MaxBufferBytes),
+						}
+					}
+					if prebufCount >= g.cfg.PrebufferEvents {
+						return nil, &ClassifiedError{
+							Class:       domain.ErrClassFake200EmptyStream,
+							StatusCode:  http.StatusOK,
+							Retryable:   true,
+							GateVerdict: GateVerdictBufferOverflow,
+							Message:     fmt.Sprintf("exceeded %d prebuffer events without valid content", g.cfg.PrebufferEvents),
+						}
+					}
+				}
+			}
+
+			if data != "" && gjson.Valid(data) {
+				root := gjson.Parse(data)
+				typ := strings.TrimSpace(ev.Type)
+				if typ == "" {
+					typ = root.Get("type").String()
+				}
+				if typ == "response.completed" || typ == "response.incomplete" {
+					if respField := root.Get("response"); respField.Exists() && respField.IsObject() {
+						finalResp = []byte(respField.Raw)
+					} else if root.Get("object").String() == "response" || root.Get("output").IsArray() {
+						finalResp = []byte(data)
+					}
+					if len(finalResp) > 0 {
+						return finishWithFinal()
+					}
+				}
+			}
+		}
+	}
+}
