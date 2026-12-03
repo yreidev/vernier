@@ -5,13 +5,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   web:
     name: Web Build & Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,6 +51,8 @@ jobs:
     name: Verify Go & Release Policy
     needs: [web]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -132,6 +133,8 @@ jobs:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: [web, verify-go]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -245,6 +248,8 @@ jobs:
     name: Docker Build Check
     if: github.event_name != 'push'
     needs: [build-binaries, verify-go]
+    permissions:
+      contents: read
     uses: ./.github/workflows/docker-ghcr.yml
     with:
       version: ${{ needs.verify-go.outputs.version }}
