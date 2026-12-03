@@ -2,11 +2,15 @@ package selfupdate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -84,8 +88,9 @@ type ManagerConfig struct {
 	RepoSlug            string
 	EmbeddedChangelog   string
 	DefaultCheckEnabled bool
-	DefaultChannel      string // "stable" or "prerelease"
+	DefaultChannel      string // "stable" or "prerelease" (empty auto-follows prerelease when CurrentVersion is a pre-release)
 	DownloadBaseURL     string // optional test override for release asset downloads
+	ReleasesAPIURL      string // optional test override for GitHub Releases API JSON
 	ChangelogURL        string // optional test override for remote CHANGELOG.md
 	MirrorPrefix        string // optional mirror prefix e.g. "https://ghfast.top/"
 	GraceSec            int
@@ -149,7 +154,11 @@ func NewManager(cfg ManagerConfig) *Manager {
 		supervised = *cfg.Supervised
 	}
 	if cfg.DefaultChannel == "" {
-		cfg.DefaultChannel = ChannelStable
+		if release.IsPrerelease(cfg.CurrentVersion) {
+			cfg.DefaultChannel = ChannelPrerelease
+		} else {
+			cfg.DefaultChannel = ChannelStable
+		}
 	}
 	if cfg.GraceSec <= 0 {
 		cfg.GraceSec = DefaultGraceSec
@@ -190,7 +199,7 @@ func (m *Manager) Supervised() bool { return m.supervised }
 // StartBackgroundCheck runs periodic remote changelog checks (initial delay 30s,
 // then every 6h) until ctx is cancelled. No-op if RepoSlug and ChangelogURL are empty.
 func (m *Manager) StartBackgroundCheck(ctx context.Context) {
-	if strings.TrimSpace(m.cfg.RepoSlug) == "" && strings.TrimSpace(m.cfg.ChangelogURL) == "" {
+	if !m.hasRemoteSource() {
 		return
 	}
 
@@ -257,7 +266,7 @@ func (m *Manager) GetVersionInfo(since string) VersionInfo {
 // CheckNow triggers an immediate remote release changelog check (with 30s debounce
 // after a successful check).
 func (m *Manager) CheckNow(ctx context.Context) (VersionInfo, error) {
-	if strings.TrimSpace(m.cfg.RepoSlug) == "" && strings.TrimSpace(m.cfg.ChangelogURL) == "" {
+	if !m.hasRemoteSource() {
 		return m.GetVersionInfo(""), ErrRepoUnbound
 	}
 
@@ -583,12 +592,63 @@ func (m *Manager) ConsumeFreshRollbackEvent() *RolledBackNotice {
 	return &noticeCopy
 }
 
+func (m *Manager) hasRemoteSource() bool {
+	return strings.TrimSpace(m.cfg.RepoSlug) != "" ||
+		strings.TrimSpace(m.cfg.ReleasesAPIURL) != "" ||
+		strings.TrimSpace(m.cfg.ChangelogURL) != ""
+}
+
+type githubReleaseAsset struct {
+	Name string `json:"name"`
+}
+
+type githubReleaseEntry struct {
+	TagName     string               `json:"tag_name"`
+	Name        string               `json:"name"`
+	Body        string               `json:"body"`
+	Draft       bool                 `json:"draft"`
+	Prerelease  bool                 `json:"prerelease"`
+	PublishedAt string               `json:"published_at"`
+	Assets      []githubReleaseAsset `json:"assets"`
+}
+
 func (m *Manager) fetchRemoteChangelog(ctx context.Context) ([]release.Release, error) {
 	client := m.cfg.HTTPClient
 	enforceHTTPS := false
 	if client == nil {
 		client = defaultSecureHTTPClient()
 		enforceHTTPS = true
+	}
+
+	// Preserve direct ChangelogURL mode when explicitly set without ReleasesAPIURL (e.g. offline/custom feeds & tests).
+	useReleasesAPI := strings.TrimSpace(m.cfg.ReleasesAPIURL) != "" ||
+		(strings.TrimSpace(m.cfg.ChangelogURL) == "" && strings.TrimSpace(m.cfg.RepoSlug) != "")
+
+	if useReleasesAPI {
+		parsed, statusCode, apiErr := m.fetchGitHubReleases(ctx, client, enforceHTTPS)
+		if apiErr == nil {
+			now := time.Now().UTC()
+			m.mu.Lock()
+			m.remoteReleases = parsed
+			m.checkedAt = now
+			m.checkError = ""
+			m.mu.Unlock()
+			return parsed, nil
+		}
+
+		// Fall back to CHANGELOG.md ONLY on GitHub API rate-limit (403/429) or when a download mirror is configured
+		// in an environment where api.github.com is unreachable.
+		canFallback := (statusCode == http.StatusForbidden || statusCode == http.StatusTooManyRequests ||
+			strings.TrimSpace(m.cfg.MirrorPrefix) != "") &&
+			(strings.TrimSpace(m.cfg.RepoSlug) != "" || strings.TrimSpace(m.cfg.ChangelogURL) != "")
+		if !canFallback {
+			now := time.Now().UTC()
+			m.mu.Lock()
+			m.checkedAt = now
+			m.checkError = apiErr.Error()
+			m.mu.Unlock()
+			return nil, fmt.Errorf("selfupdate: fetch github releases: %w", apiErr)
+		}
 	}
 
 	rawURL, err := m.buildChangelogURL(enforceHTTPS)
@@ -617,6 +677,140 @@ func (m *Manager) fetchRemoteChangelog(ctx context.Context) ([]release.Release, 
 	m.checkError = ""
 	m.mu.Unlock()
 	return parsed, nil
+}
+
+func (m *Manager) buildReleasesAPIURL(enforceHTTPS bool) (string, error) {
+	if u := strings.TrimSpace(m.cfg.ReleasesAPIURL); u != "" {
+		if enforceHTTPS && !strings.HasPrefix(strings.ToLower(u), "https://") {
+			return "", fmt.Errorf("selfupdate: refusing non-HTTPS releases API URL %q", u)
+		}
+		return u, nil
+	}
+	slug := strings.Trim(strings.TrimSpace(m.cfg.RepoSlug), "/")
+	if slug == "" || !strings.Contains(slug, "/") {
+		return "", ErrRepoUnbound
+	}
+	return fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=30", slug), nil
+}
+
+func (m *Manager) fetchGitHubReleases(ctx context.Context, client *http.Client, enforceHTTPS bool) ([]release.Release, int, error) {
+	apiURL, err := m.buildReleasesAPIURL(enforceHTTPS)
+	if err != nil {
+		return nil, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Vernier-Updater")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, apiURL)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxRemoteChangelogBytes+1))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if int64(len(data)) > maxRemoteChangelogBytes {
+		return nil, resp.StatusCode, fmt.Errorf("releases payload exceeds limit %d bytes", maxRemoteChangelogBytes)
+	}
+
+	var entries []githubReleaseEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("decode github releases JSON: %w", err)
+	}
+
+	needPlatformAsset, _ := SupportedPlatform()
+	out := make([]release.Release, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, ent := range entries {
+		if ent.Draft {
+			continue
+		}
+		tag := strings.TrimSpace(ent.TagName)
+		if tag == "" || strings.EqualFold(tag, "latest") {
+			continue
+		}
+		ver := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
+		if !release.Valid(ver) {
+			continue
+		}
+		if _, dup := seen[ver]; dup {
+			continue
+		}
+		if !releaseAssetsReady(ver, ent.Assets, needPlatformAsset) {
+			continue
+		}
+		seen[ver] = struct{}{}
+		out = append(out, releaseFromGitHubEntry(ver, ent))
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		return release.Compare(out[i].Version, out[j].Version) > 0
+	})
+	return out, http.StatusOK, nil
+}
+
+func releaseAssetsReady(ver string, assets []githubReleaseAsset, requireCurrentPlatform bool) bool {
+	hasChecksums := false
+	hasPlatform := !requireCurrentPlatform
+	wantArchive := ""
+	if requireCurrentPlatform {
+		wantArchive = AssetName(ver, runtime.GOOS, runtime.GOARCH)
+	}
+	for _, a := range assets {
+		if a.Name == "checksums.txt" {
+			hasChecksums = true
+		}
+		if requireCurrentPlatform && a.Name == wantArchive {
+			hasPlatform = true
+		}
+	}
+	return hasChecksums && hasPlatform
+}
+
+func releaseFromGitHubEntry(ver string, ent githubReleaseEntry) release.Release {
+	isPre := ent.Prerelease || release.IsPrerelease(ver)
+	dateStr := ""
+	if len(ent.PublishedAt) >= 10 {
+		dateStr = ent.PublishedAt[:10]
+	}
+
+	if parsed := release.ParseChangelog(ent.Body); len(parsed) > 0 {
+		r := parsed[0]
+		r.Version = ver
+		r.Prerelease = isPre
+		if r.Date == "" {
+			r.Date = dateStr
+		}
+		return r
+	}
+
+	summary := ""
+	for _, line := range strings.Split(ent.Body, "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ">") || strings.HasPrefix(s, "```") {
+			continue
+		}
+		summary = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "- "), "* "))
+		break
+	}
+	if summary == "" {
+		summary = strings.TrimSpace(ent.Name)
+	}
+	return release.Release{
+		Version:    ver,
+		Date:       dateStr,
+		Prerelease: isPre,
+		Summary:    summary,
+	}
 }
 
 func (m *Manager) buildChangelogURL(enforceHTTPS bool) (string, error) {

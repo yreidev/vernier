@@ -27,8 +27,10 @@ docker run -d \
   -p 8080:8080 \
   -v "$(pwd)/data:/app/data" \
   -e ADMIN_PASSWORD="change-me-strong-password" \
-  ghcr.io/yreidev/vernier:latest
+  ghcr.io/yreidev/vernier:0.1.0-beta.2
 ```
+
+> 首个正式版 `v0.1.0` 发布后，稳定通道将同步提供滚动镜像标签 `ghcr.io/yreidev/vernier:latest`。
 
 启动后访问 `http://127.0.0.1:8080` 进入管理控制台，或请求 `http://127.0.0.1:8080/healthz` 检查健康状态。
 
@@ -38,7 +40,7 @@ docker run -d \
 ADMIN_PASSWORD="change-me-strong-password" docker compose up -d
 ```
 
-> 默认拉取正式版 `ghcr.io/yreidev/vernier:latest`；尝鲜预发布版时可指定 `VERNIER_IMAGE=ghcr.io/yreidev/vernier:0.1.0-beta.1`。
+> 默认拉取当前最新可用镜像 `ghcr.io/yreidev/vernier:0.1.0-beta.2`（正式版发布后切换为 `:latest`）；也可通过 `VERNIER_IMAGE` 指定任意版本标签。
 
 ### 3. Linux 原生二进制 + systemd
 

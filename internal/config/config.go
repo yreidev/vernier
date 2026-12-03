@@ -48,7 +48,7 @@ type Config struct {
 	UpdateRepo            string `env:"UPDATE_REPO"`
 	UpdateMirrorURL       string `env:"UPDATE_MIRROR_URL"`
 	UpdateMirrorPrefix    string `env:"UPDATE_MIRROR_PREFIX"`
-	UpdateChannel         string `env:"UPDATE_CHANNEL" envDefault:"stable"`
+	UpdateChannel         string `env:"UPDATE_CHANNEL"`
 	UpdateCheckEnabled    bool   `env:"UPDATE_CHECK_ENABLED" envDefault:"true"`
 	SafeMode              bool   `env:"VERNIER_SAFE_MODE" envDefault:"false"`
 
@@ -56,6 +56,8 @@ type Config struct {
 	MasterKey []byte `env:"-"`
 	// AdminPasswordDefaulted is true when ADMIN_PASSWORD was empty and fell back to DefaultAdminPassword.
 	AdminPasswordDefaulted bool `env:"-"`
+	// UpdateChannelDefaulted is true when UPDATE_CHANNEL was not explicitly set in the environment.
+	UpdateChannelDefaulted bool `env:"-"`
 	// MasterKeyPath records the persisted .master.key path when EncryptionKey was auto-managed on disk.
 	MasterKeyPath string `env:"-"`
 }
@@ -108,6 +110,7 @@ func LoadWithOptions(opts env.Options) (*Config, error) {
 	cfg.UpdateChannel = strings.TrimSpace(cfg.UpdateChannel)
 	if cfg.UpdateChannel == "" {
 		cfg.UpdateChannel = "stable"
+		cfg.UpdateChannelDefaulted = true
 	}
 
 	if strings.TrimSpace(cfg.AdminPassword) == "" {

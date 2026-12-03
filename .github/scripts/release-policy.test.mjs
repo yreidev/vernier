@@ -195,6 +195,37 @@ test("higher stable tag prevents older version on main from regressing latest", 
   assert.equal(res.prerelease, "false");
 });
 
+test("regressive pre-release after stable or higher pre-release is rejected", (t) => {
+  const { workDir, commitAndPush } = createRepoFixture(t);
+  commitAndPush("release 0.1.0", "0.1.0\n");
+  runGit(workDir, ["tag", "v0.1.0"]);
+  runGit(workDir, ["push", "origin", "v0.1.0"]);
+
+  // Pushing 0.1.0-beta.2 after stable v0.1.0 must fail (0.1.0-beta.2 < 0.1.0).
+  commitAndPush("bad beta 0.1.0-beta.2", "0.1.0-beta.2\n");
+  assert.throws(() => {
+    runPolicy(workDir, "0.1.0-beta.2");
+  });
+
+  // Pushing 0.2.0-rc.1 succeeds, then pushing lower 0.2.0-beta.2 must fail.
+  const rcSha = commitAndPush("release 0.2.0-rc.1", "0.2.0-rc.1\n");
+  const rcRes = runPolicy(workDir, "0.2.0-rc.1");
+  assert.equal(rcRes.versioned, "true");
+  runGit(workDir, ["tag", "v0.2.0-rc.1", rcSha]);
+  runGit(workDir, ["push", "origin", "v0.2.0-rc.1"]);
+
+  commitAndPush("regressive 0.2.0-beta.2", "0.2.0-beta.2\n");
+  assert.throws(() => {
+    runPolicy(workDir, "0.2.0-beta.2");
+  });
+
+  // Idempotent re-run on the already-tagged v0.2.0-rc.1 commit remains allowed.
+  runGit(workDir, ["checkout", "--detach", rcSha]);
+  const rerunRc = runPolicy(workDir, "0.2.0-rc.1");
+  assert.equal(rerunRc.versioned, "true");
+  assert.equal(rerunRc.prerelease, "true");
+});
+
 test("invalid semver input exits with non-zero status", (t) => {
   const { workDir, commitAndPush } = createRepoFixture(t);
   commitAndPush("init", "0.1.0\n");

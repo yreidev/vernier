@@ -1452,3 +1452,119 @@ func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestGitHubReleasesCheckAndPrereleaseDefaultChannel(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Auto-channel selection when DefaultChannel is empty:
+	//    pre-release binary -> "prerelease"; stable binary -> "stable".
+	preMgr := NewManager(ManagerConfig{
+		DataDir:        t.TempDir(),
+		CurrentVersion: "0.1.0-beta.1",
+		RepoSlug:       "example/vernier",
+	})
+	if got := preMgr.GetVersionInfo("").UpdateChannel; got != ChannelPrerelease {
+		t.Fatalf("pre-release binary default UpdateChannel = %q, want %q", got, ChannelPrerelease)
+	}
+
+	stableMgr := NewManager(ManagerConfig{
+		DataDir:        t.TempDir(),
+		CurrentVersion: "0.1.0",
+		RepoSlug:       "example/vernier",
+	})
+	if got := stableMgr.GetVersionInfo("").UpdateChannel; got != ChannelStable {
+		t.Fatalf("stable binary default UpdateChannel = %q, want %q", got, ChannelStable)
+	}
+
+	// 2. GitHub Releases API filters out drafts, rolling "latest", and releases missing
+	//    checksums.txt or current-platform binary archives (preventing 404 during CI builds).
+	readyVer := "0.2.0-beta.1"
+	readyAsset := AssetName(readyVer, runtime.GOOS, runtime.GOARCH)
+
+	var rateLimitMode atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases":
+			if rateLimitMode.Load() {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `[
+				{
+					"tag_name": "v0.2.0-beta.3",
+					"draft": true,
+					"prerelease": true,
+					"published_at": "2026-12-05T00:00:00Z",
+					"body": "## [0.2.0-beta.3] - 2026-12-05\n\nDraft still uploading.",
+					"assets": [{"name":"checksums.txt"},{"name":%q}]
+				},
+				{
+					"tag_name": "v0.2.0-beta.2",
+					"draft": false,
+					"prerelease": true,
+					"published_at": "2026-12-04T00:00:00Z",
+					"body": "## [0.2.0-beta.2] - 2026-12-04\n\nMissing platform binary.",
+					"assets": [{"name":"checksums.txt"}]
+				},
+				{
+					"tag_name": "latest",
+					"draft": false,
+					"prerelease": false,
+					"published_at": "2026-12-03T00:00:00Z",
+					"body": "Rolling alias",
+					"assets": [{"name":"checksums.txt"}]
+				},
+				{
+					"tag_name": "v0.2.0-beta.1",
+					"draft": false,
+					"prerelease": true,
+					"published_at": "2026-12-03T00:00:00Z",
+					"body": "## [0.2.0-beta.1] - 2026-12-03\n\nReady beta release.\n\n### Added\n- Verified asset check",
+					"assets": [{"name":"checksums.txt"},{"name":%q}]
+				}
+			]`, AssetName("0.2.0-beta.3", runtime.GOOS, runtime.GOARCH), readyAsset)
+		case "/CHANGELOG.md":
+			// Even though main's CHANGELOG.md already advertises 0.2.0-beta.3,
+			// CheckNow must only use it when /releases hits 403/429 rate-limit!
+			_, _ = w.Write([]byte("## [0.2.0-beta.3] - 2026-12-05\n\nFrom changelog fallback.\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(ManagerConfig{
+		DataDir:        t.TempDir(),
+		CurrentVersion: "0.1.0-beta.1",
+		RepoSlug:       "example/vernier",
+		ReleasesAPIURL: srv.URL + "/releases",
+		ChangelogURL:   srv.URL + "/CHANGELOG.md",
+		CheckDebounce:  1 * time.Millisecond,
+		HTTPClient:     srv.Client(),
+	})
+
+	info, err := mgr.CheckNow(ctx)
+	if err != nil {
+		t.Fatalf("CheckNow via ReleasesAPIURL failed: %v", err)
+	}
+	if !info.UpdateAvailable || info.LatestVersion != readyVer || len(info.Updates) != 1 {
+		t.Fatalf("CheckNow = (avail=%v, latest=%q, updates=%+v), want only %q",
+			info.UpdateAvailable, info.LatestVersion, info.Updates, readyVer)
+	}
+	if info.Updates[0].Summary != "Ready beta release." {
+		t.Errorf("parsed release summary = %q, want %q", info.Updates[0].Summary, "Ready beta release.")
+	}
+
+	// 3. When GitHub API returns 429 rate-limit, CheckNow gracefully falls back to CHANGELOG.md.
+	time.Sleep(5 * time.Millisecond)
+	rateLimitMode.Store(true)
+	fbInfo, err := mgr.CheckNow(ctx)
+	if err != nil {
+		t.Fatalf("CheckNow rate-limit fallback failed: %v", err)
+	}
+	if !fbInfo.UpdateAvailable || fbInfo.LatestVersion != "0.2.0-beta.3" {
+		t.Fatalf("fallback CheckNow = (avail=%v, latest=%q), want 0.2.0-beta.3", fbInfo.UpdateAvailable, fbInfo.LatestVersion)
+	}
+}

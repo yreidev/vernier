@@ -5,6 +5,16 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.2] - 2026-12-03
+
+优化双通道发版策略与在线自更新检测准确性。
+
+### 发布与自愈更新
+- 在线更新检查优先拉取 GitHub Releases 正式接口并校验 `checksums.txt` 与当前平台压缩包就绪状态，消除构建窗口期提前曝光导致的下载 `404` 风险（API 限流时自动回退 `CHANGELOG.md`）。
+- 未显式指定 `UPDATE_CHANNEL` 时，预发布版本二进制自动默认订阅 `prerelease` 通道，正式版二进制默认订阅 `stable` 通道。
+- CI `release-policy.sh` 增加预发布版本号倒退硬拦截，防止正式版或更高 RC 发布后误发低优先级预发布标签。
+- `scripts/install-linux.sh` 在首个正式版发布前拉取 `latest` 遇 `404` 时自动回退安装最新可用预发布版本。
+
 ## [0.1.0-beta.1] - 2026-12-03
 
 Vernier（游标）首个公开预发布测试版本（Beta 1）：单二进制多协议 LLM 智能转发与概率调度网关。

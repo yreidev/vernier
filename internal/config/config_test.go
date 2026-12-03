@@ -216,8 +216,8 @@ func TestUpdateAndSafeModeConfig(t *testing.T) {
 	if cfgDef.UpdateRepo != "" || cfgDef.UpdateMirrorURL != "" {
 		t.Fatalf("expected empty UpdateRepo/UpdateMirrorURL by default, got %q / %q", cfgDef.UpdateRepo, cfgDef.UpdateMirrorURL)
 	}
-	if cfgDef.UpdateChannel != "stable" {
-		t.Fatalf("UpdateChannel = %q, want stable", cfgDef.UpdateChannel)
+	if cfgDef.UpdateChannel != "stable" || !cfgDef.UpdateChannelDefaulted {
+		t.Fatalf("UpdateChannel = %q (defaulted=%v), want stable/true", cfgDef.UpdateChannel, cfgDef.UpdateChannelDefaulted)
 	}
 
 	// 2. Explicit values with surrounding whitespace
@@ -240,8 +240,8 @@ func TestUpdateAndSafeModeConfig(t *testing.T) {
 	if cfgSet.UpdateMirrorURL != "https://ghfast.top/" {
 		t.Fatalf("UpdateMirrorURL = %q, want https://ghfast.top/", cfgSet.UpdateMirrorURL)
 	}
-	if cfgSet.UpdateChannel != "prerelease" {
-		t.Fatalf("UpdateChannel = %q, want prerelease", cfgSet.UpdateChannel)
+	if cfgSet.UpdateChannel != "prerelease" || cfgSet.UpdateChannelDefaulted {
+		t.Fatalf("UpdateChannel = %q (defaulted=%v), want prerelease/false", cfgSet.UpdateChannel, cfgSet.UpdateChannelDefaulted)
 	}
 	if cfgSet.UpdateCheckEnabled {
 		t.Fatal("UpdateCheckEnabled should be false")

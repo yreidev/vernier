@@ -293,9 +293,9 @@ DATA_DIR=${DATA_DIR}
 # REDIS_URL=redis://127.0.0.1:6379/0
 # REDIS_FAILOPEN_MS=300
 
-# Dual-channel release updates (stable | prerelease):
+# Dual-channel release updates (stable | prerelease; leave UPDATE_CHANNEL commented to auto-follow binary channel):
 UPDATE_CHECK_ENABLED=true
-UPDATE_CHANNEL=stable
+# UPDATE_CHANNEL=stable
 UPDATE_REPO=${REPO}
 # UPDATE_MIRROR_PREFIX=https://ghfast.top/
 
@@ -368,21 +368,37 @@ main() {
   local arch
   arch="$(detect_platform)"
 
+  INSTALL_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vernier-install.XXXXXX")"
+
   local base_url archive_name
   if [[ "$VERSION" == "latest" ]]; then
     base_url="${MIRROR}https://github.com/${REPO}/releases/download/latest"
     archive_name="vernier-linux-${arch}.tar.gz"
+    log "Downloading checksums from ${base_url}/checksums.txt..."
+    if ! download_file "${base_url}/checksums.txt" "${INSTALL_TMP_DIR}/checksums.txt" 2>/dev/null; then
+      log "Rolling 'latest' release not found yet; querying GitHub Releases API for newest pre-release..."
+      local api_json fallback_tag fallback_ver
+      if command -v curl >/dev/null 2>&1; then
+        api_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=10")"
+      else
+        api_json="$(wget -qO- "https://api.github.com/repos/${REPO}/releases?per_page=10")"
+      fi
+      fallback_tag="$(printf '%s' "$api_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\(v[0-9][^"]*\)".*/\1/p' | head -n 1)"
+      [[ -n "$fallback_tag" ]] || die "No published releases found on https://github.com/${REPO}/releases."
+      fallback_ver="${fallback_tag#v}"
+      log "Falling back to latest available release ${fallback_tag}..."
+      base_url="${MIRROR}https://github.com/${REPO}/releases/download/${fallback_tag}"
+      archive_name="vernier-v${fallback_ver}-linux-${arch}.tar.gz"
+      download_file "${base_url}/checksums.txt" "${INSTALL_TMP_DIR}/checksums.txt"
+    fi
   else
     local clean_ver="${VERSION#v}"
     local tag="v${clean_ver}"
     base_url="${MIRROR}https://github.com/${REPO}/releases/download/${tag}"
     archive_name="vernier-v${clean_ver}-linux-${arch}.tar.gz"
+    log "Downloading checksums from ${base_url}/checksums.txt..."
+    download_file "${base_url}/checksums.txt" "${INSTALL_TMP_DIR}/checksums.txt"
   fi
-
-  INSTALL_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vernier-install.XXXXXX")"
-
-  log "Downloading checksums from ${base_url}/checksums.txt..."
-  download_file "${base_url}/checksums.txt" "${INSTALL_TMP_DIR}/checksums.txt"
 
   log "Downloading ${archive_name}..."
   download_file "${base_url}/${archive_name}" "${INSTALL_TMP_DIR}/${archive_name}"

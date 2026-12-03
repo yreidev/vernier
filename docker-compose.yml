@@ -1,12 +1,12 @@
 services:
   vernier:
-    image: ${VERNIER_IMAGE:-ghcr.io/yreidev/vernier:latest}
+    image: ${VERNIER_IMAGE:-ghcr.io/yreidev/vernier:0.1.0-beta.2}
     # Uncomment 'build' below only when building from local source (`docker compose up -d --build`):
     # build:
     #   context: .
     #   dockerfile: Dockerfile
     #   args:
-    #     VERSION: ${VERNIER_VERSION:-0.1.0-beta.1}
+    #     VERSION: ${VERNIER_VERSION:-0.1.0-beta.2}
     #     REPO_SLUG: yreidev/vernier
     container_name: vernier
     restart: unless-stopped
@@ -32,9 +32,9 @@ services:
       LOG_RETENTION_DAYS: "${LOG_RETENTION_DAYS:-7}"
       LOG_MAX_ROWS: "${LOG_MAX_ROWS:-100000}"
       CHECKPOINT_INTERVAL_SEC: "${CHECKPOINT_INTERVAL_SEC:-30}"
-      # Dual-channel release updates (stable | prerelease)
+      # Dual-channel release updates (stable | prerelease; empty auto-follows binary channel)
       UPDATE_CHECK_ENABLED: "${UPDATE_CHECK_ENABLED:-true}"
-      UPDATE_CHANNEL: "${UPDATE_CHANNEL:-stable}"
+      UPDATE_CHANNEL: "${UPDATE_CHANNEL:-}"
       UPDATE_REPO: "${UPDATE_REPO:-}"
       UPDATE_MIRROR_PREFIX: "${UPDATE_MIRROR_PREFIX:-}"
       # Set VERNIER_SAFE_MODE=1 to bypass online update slots and force-boot the image's base binary.

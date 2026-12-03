@@ -185,6 +185,10 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 	syncSched := upstreamsync.NewScheduler(syncSvc, upstreamsync.DefaultCheckInterval)
 
 	effectiveRepo := resolveUpdateRepo(cfg)
+	defaultUpdateChannel := cfg.UpdateChannel
+	if cfg.UpdateChannelDefaulted {
+		defaultUpdateChannel = ""
+	}
 	restartCh := make(chan int, 1)
 	updateMgr := selfupdate.NewManager(selfupdate.ManagerConfig{
 		DataDir:             cfg.DataDir,
@@ -193,7 +197,7 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 		RepoSlug:            effectiveRepo,
 		EmbeddedChangelog:   vernier.EmbeddedChangelog,
 		DefaultCheckEnabled: cfg.UpdateCheckEnabled,
-		DefaultChannel:      cfg.UpdateChannel,
+		DefaultChannel:      defaultUpdateChannel,
 		MirrorPrefix:        cfg.UpdateMirrorURL,
 		GraceSec:            selfupdate.DefaultGraceSec,
 		TriggerRestart: func(exitCode int) {

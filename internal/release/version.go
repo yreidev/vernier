@@ -4,7 +4,7 @@ import "strings"
 
 // DefaultVersion is the single source of truth for the Vernier release version
 // when no -ldflags "-X main.version=..." override is supplied.
-const DefaultVersion = "0.1.0-beta.1"
+const DefaultVersion = "0.1.0-beta.2"
 
 type parsedVersion struct {
 	major      string

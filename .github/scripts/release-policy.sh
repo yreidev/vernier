@@ -82,6 +82,63 @@ semver_gt_stable() {
   ((10#$a_pat > 10#$b_pat))
 }
 
+semver_gt() {
+  # Full SemVer 2.0.0 comparison: returns 0 if $1 > $2, 1 otherwise.
+  local a="$1" b="$2"
+  [[ "$a" == "$b" ]] && return 1
+
+  local a_base="${a%%-*}" b_base="${b%%-*}"
+  local a_pre="" b_pre=""
+  [[ "$a" == *-* ]] && a_pre="${a#*-}"
+  [[ "$b" == *-* ]] && b_pre="${b#*-}"
+
+  if [[ "$a_base" != "$b_base" ]]; then
+    semver_gt_stable "$a_base" "$b_base"
+    return
+  fi
+
+  # Same X.Y.Z core: normal release > pre-release.
+  if [[ -z "$a_pre" && -n "$b_pre" ]]; then
+    return 0
+  fi
+  if [[ -n "$a_pre" && -z "$b_pre" ]]; then
+    return 1
+  fi
+
+  local -a pa pb
+  IFS=. read -r -a pa <<<"$a_pre"
+  IFS=. read -r -a pb <<<"$b_pre"
+  local len="${#pa[@]}"
+  (( ${#pb[@]} < len )) && len="${#pb[@]}"
+
+  local i ia ib na nb
+  for ((i = 0; i < len; i++)); do
+    ia="${pa[$i]}"
+    ib="${pb[$i]}"
+    [[ "$ia" == "$ib" ]] && continue
+    na=0; [[ "$ia" =~ ^[0-9]+$ ]] && na=1
+    nb=0; [[ "$ib" =~ ^[0-9]+$ ]] && nb=1
+    if (( na == 1 && nb == 1 )); then
+      if (( ${#ia} != ${#ib} )); then
+        (( ${#ia} > ${#ib} ))
+        return
+      fi
+      [[ "$ia" > "$ib" ]]
+      return
+    elif (( na == 1 && nb == 0 )); then
+      # Numeric identifiers always have lower precedence than non-numeric.
+      return 1
+    elif (( na == 0 && nb == 1 )); then
+      return 0
+    else
+      [[ "$ia" > "$ib" ]]
+      return
+    fi
+  done
+
+  (( ${#pa[@]} > ${#pb[@]} ))
+}
+
 EVENT_NAME="${GITHUB_EVENT_NAME:-}"
 REF_NAME="${GITHUB_REF:-}"
 MAIN_BRANCH="${RELEASE_MAIN_BRANCH:-main}"
@@ -104,6 +161,7 @@ REMOTE_MAIN_SHA=""
 TAG_RAW_SHA=""
 TAG_PEELED_SHA=""
 HIGHER_STABLE_TAG=""
+HIGHER_ANY_TAG=""
 
 if git remote get-url "$REMOTE" >/dev/null 2>&1; then
   LS_REMOTE_OUT="$(git ls-remote "$REMOTE" "$MAIN_REF" "refs/tags/*")"
@@ -123,6 +181,14 @@ if git remote get-url "$REMOTE" >/dev/null 2>&1; then
         HIGHER_STABLE_TAG="v${candidate}"
       fi
     fi
+    if [[ "$ref" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+      any_cand="${BASH_REMATCH[1]}"
+      if semver_gt "$any_cand" "$VERSION"; then
+        if [[ -z "$HIGHER_ANY_TAG" ]] || semver_gt "$any_cand" "${HIGHER_ANY_TAG#v}"; then
+          HIGHER_ANY_TAG="v${any_cand}"
+        fi
+      fi
+    fi
   done <<<"$LS_REMOTE_OUT"
 else
   REMOTE_MAIN_SHA="$(git rev-parse --verify "${MAIN_REF}^{commit}" 2>/dev/null || true)"
@@ -135,10 +201,26 @@ else
         HIGHER_STABLE_TAG="v${candidate}"
       fi
     fi
+    if [[ "$local_tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+      any_cand="${BASH_REMATCH[1]}"
+      if semver_gt "$any_cand" "$VERSION"; then
+        if [[ -z "$HIGHER_ANY_TAG" ]] || semver_gt "$any_cand" "${HIGHER_ANY_TAG#v}"; then
+          HIGHER_ANY_TAG="v${any_cand}"
+        fi
+      fi
+    fi
   done < <(git tag -l 'v*')
 fi
 
 TAG_SHA="${TAG_PEELED_SHA:-$TAG_RAW_SHA}"
+
+# Guard against publishing a brand-new pre-release whose SemVer is lower than an
+# already-published release (for example pushing 0.1.0-beta.2 after stable v0.1.0,
+# or pushing 0.2.0-beta.1 after v0.2.0-rc.1), which no client could ever upgrade to.
+if [[ -z "$TAG_SHA" && "$PRERELEASE" == "true" && -n "$HIGHER_ANY_TAG" ]]; then
+  echo "Error: refusing to publish regressive pre-release '${TAG}' because higher release '${HIGHER_ANY_TAG}' already exists (in SemVer, ${VERSION} < ${HIGHER_ANY_TAG#v}). Bump the base version (e.g. next patch/minor -beta.1)." >&2
+  exit 1
+fi
 
 # Determine versioned release eligibility:
 # - True when v<VERSION> does not exist yet (new release)
