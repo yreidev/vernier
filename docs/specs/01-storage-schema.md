@@ -27,7 +27,6 @@
 | `max_switches` | INTEGER | NOT NULL DEFAULT `3` | 单请求最大换 Key 切换次数 |
 | `outlier_max_ejection_pct` | INTEGER | NOT NULL DEFAULT `10` | 同池最大离群驱逐比例（`1..50`） |
 | `sticky_enabled` | BOOLEAN | NOT NULL DEFAULT `true` | 是否开启前缀指纹与 Hyperion 缓存亲和 |
-| `group_cost_multiplier` | REAL | NOT NULL DEFAULT `1.0` | 分组级额外成本倍率（默认 `1.0`） |
 | `model_allowlist_json` | TEXT | NOT NULL DEFAULT `'[]'` | 分组级可调度模型规则（精确或 `doublestar`，空则不限） |
 | `enabled` | BOOLEAN | NOT NULL DEFAULT `true` | 启停 |
 | `created_at` / `updated_at` | DATETIME | NOT NULL | 时间戳 |
@@ -42,7 +41,7 @@
 | `proxy_url` | TEXT | NOT NULL DEFAULT `''` | 可选独立 HTTP/HTTPS/SOCKS5 代理 |
 | `extra_headers_json` | TEXT | NOT NULL DEFAULT `'{}'` | 附加请求头 KV JSON |
 | `auth_header` | TEXT | NOT NULL DEFAULT `''` | 可选自定义认证头（空则按协议默认：`x-api-key` / `Authorization: Bearer` / `x-goog-api-key`） |
-| `default_cost_multiplier` | REAL | NOT NULL DEFAULT `1.0` | 默认成本倍率（如 0.25 表示 2.5 折中转） |
+| `cost_multiplier` | REAL | NOT NULL DEFAULT `1.0` | 渠道级成本系数（如充值折扣 `0.5` 或汇率系数 `0.14`，与各密钥 `group_multiplier` 相乘） |
 | `default_priority` | INTEGER | NOT NULL DEFAULT `100` | 手动模式默认优先级（数值越大越优先） |
 | `default_weight` | INTEGER | NOT NULL DEFAULT `100` | 手动模式默认同级权重 |
 | `supported_models_json` | TEXT | NOT NULL DEFAULT `'[]'` | 同步/手工配置的可用模型列表 |
@@ -67,7 +66,7 @@
 | `max_concurrency` | INTEGER | NOT NULL DEFAULT `10` | 单 Key 并发上限（`<=0` 表示不限） |
 | `priority_override` | INTEGER | NULL | 手动模式优先级覆盖 |
 | `weight_override` | INTEGER | NULL | 手动模式权重覆盖 |
-| `cost_multiplier_override` | REAL | NULL | 成本倍率覆盖 |
+| `group_multiplier` | REAL | NOT NULL DEFAULT `1.0` | 密钥在上游站点的分组倍率（「同步倍率」仅更新此列；有效成本 = `upstreams.cost_multiplier × group_multiplier`） |
 | `model_allowlist_json` | TEXT | NOT NULL DEFAULT `'[]'` | 单 Key 模型白名单（空则继承上游） |
 | `model_sync_exclusions_json` | TEXT | NOT NULL DEFAULT `'[]'` | 同步时排除的模型记忆列表 |
 | `upstream_group` | TEXT | NOT NULL DEFAULT `''` | 上游分组标识（如 `default`、`svip`） |
@@ -79,7 +78,7 @@
 | `created_at` / `updated_at` | DATETIME | NOT NULL | 时间戳 |
 
 ### 2.4 `group_upstreams`（分组与整渠道绑定）与 `group_keys`（分组与单密钥绑定）
-`group_upstreams` 支持按整渠道挂载，`group_keys` 支持按单把密钥多对多绑定（`group_id` + `upstream_key_id` 联合主键，`ON DELETE CASCADE`，含可选 `priority_override` / `weight_override` / `cost_multiplier_override`）：
+`group_upstreams` 支持按整渠道挂载，`group_keys` 支持按单把密钥多对多绑定（`group_id` + `upstream_key_id` 联合主键，`ON DELETE CASCADE`，含可选 `priority_override` / `weight_override`）：
 - 候选解析：当一把密钥显式绑定了 `group_keys` 分组标签时，仅在这些显式绑定的路由分组内参与调度；未打任何 `group_keys` 标签的密钥则沿用 `group_upstreams` 整渠道绑定继承。
 | 列名 | 类型 | 约束/默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -87,7 +86,6 @@
 | `upstream_id` | TEXT | NOT NULL REFERENCES `upstreams(id)` ON DELETE CASCADE | 上游 ID |
 | `priority_override` | INTEGER | NULL | 分组级优先级覆盖 |
 | `weight_override` | INTEGER | NULL | 分组级权重覆盖 |
-| `cost_multiplier_override` | REAL | NULL | 分组级成本倍率覆盖 |
 | `model_rewrites_json` | TEXT | NOT NULL DEFAULT `'{}'` | 分组级模型映射覆盖 |
 | PRIMARY KEY | `(group_id, upstream_id)` | | 联合主键 |
 

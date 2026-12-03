@@ -11,10 +11,10 @@ import {
   Label,
   ListBox,
   NumberField,
+  SearchField,
   Select,
   Skeleton,
   Switch,
-  Tabs,
   TextField,
   toast,
 } from "@heroui/react";
@@ -42,7 +42,14 @@ import {
   type UpstreamKeyView,
   type UpstreamView,
 } from "../api/client";
-import { isAutoStrategy, parseCsvList, QUEUE_POLICY_META } from "../lib/format";
+import {
+  formatGroupDisplayLabel,
+  formatMultiplierCompact,
+  isAutoStrategy,
+  parseCsvList,
+  QUEUE_POLICY_META,
+  STRATEGY_META,
+} from "../lib/format";
 import { useUnsavedGuard } from "../lib/useUnsavedGuard";
 import { RoutingStrategyPicker } from "../components/domain/RoutingStrategyPicker";
 import { RouteSimulatorPanel } from "../components/domain/RouteSimulatorPanel";
@@ -75,7 +82,6 @@ interface GroupEditorState {
   maxSwitches: number;
   outlierMaxEjectionPct: number;
   stickyEnabled: boolean;
-  groupCostMultiplier: number;
   modelAllowlist: string[];
   fallbackGroupIds: string[];
   modelFallbackRows: ModelFallbackRow[];
@@ -86,11 +92,6 @@ interface GroupEditorState {
   stickyWaitMs: number;
   enabled: boolean;
   bindings: GroupUpstreamBindingInput[];
-}
-
-function formatMultiplierCompact(n: number): string {
-  if (!Number.isFinite(n)) return "1";
-  return String(Number(n.toFixed(3)));
 }
 
 function groupToEditorState(group: RouteGroupView): GroupEditorState {
@@ -119,7 +120,6 @@ function groupToEditorState(group: RouteGroupView): GroupEditorState {
     maxSwitches: group.maxSwitches,
     outlierMaxEjectionPct: group.outlierMaxEjectionPct,
     stickyEnabled: group.stickyEnabled,
-    groupCostMultiplier: group.groupCostMultiplier ?? 1,
     modelAllowlist: group.modelAllowlist ?? [],
     fallbackGroupIds: group.fallbackGroupIds ?? [],
     modelFallbackRows,
@@ -133,7 +133,6 @@ function groupToEditorState(group: RouteGroupView): GroupEditorState {
       upstreamId: b.upstreamId,
       priorityOverride: b.priorityOverride ?? null,
       weightOverride: b.weightOverride ?? null,
-      costMultiplierOverride: b.costMultiplierOverride ?? null,
       modelRewrites: b.modelRewrites ?? {},
       paramOverrides: b.paramOverrides,
       paramDeletes: b.paramDeletes,
@@ -171,11 +170,26 @@ function buildContextFallbacksMap(
   return out;
 }
 
-export function GroupsPage() {
+export interface GroupsPageProps {
+  initialGroupSlug?: string;
+  onSelectedGroupSlugChange?: (slug: string) => void;
+}
+
+export function GroupsPage({
+  initialGroupSlug,
+  onSelectedGroupSlugChange,
+}: GroupsPageProps = {}) {
   const queryClient = useQueryClient();
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [editor, setEditor] = useState<GroupEditorState | null>(null);
   const [dirty, setDirty] = useState(false);
+
+  // Scalable multi-group directory filters
+  const [directorySearch, setDirectorySearch] = useState("");
+  const [directoryStrategyFilter, setDirectoryStrategyFilter] = useState<
+    "all" | "auto" | "manual"
+  >("all");
+  const [fallbackSearch, setFallbackSearch] = useState("");
 
   // Create group drawer
   const [createOpen, setCreateOpen] = useState(false);
@@ -247,7 +261,6 @@ export function GroupsPage() {
       {
         key: UpstreamKeyView;
         upstream: UpstreamView;
-        costOverride?: number | null;
       }
     >();
 
@@ -264,15 +277,20 @@ export function GroupsPage() {
     for (const kb of activeGroup.keyBindings ?? []) {
       const found = keyLookup.get(kb.upstreamKeyId);
       if (found) {
-        keyMap.set(found.key.id, {
-          ...found,
-          costOverride: kb.costMultiplierOverride,
-        });
+        keyMap.set(found.key.id, found);
       }
     }
 
     return Array.from(keyMap.values());
   }, [activeGroup, upstreams]);
+
+  useEffect(() => {
+    if (!initialGroupSlug || groups.length === 0 || dirty) return;
+    const matched = groups.find((g) => g.slug === initialGroupSlug);
+    if (matched && matched.id !== selectedGroupId) {
+      setSelectedGroupId(matched.id);
+    }
+  }, [dirty, groups, initialGroupSlug, selectedGroupId]);
 
   useEffect(() => {
     if (activeGroup && activeGroup.id !== selectedGroupId) {
@@ -367,7 +385,6 @@ export function GroupsPage() {
           maxSwitches: editor.maxSwitches,
           outlierMaxEjectionPct: editor.outlierMaxEjectionPct,
           stickyEnabled: editor.stickyEnabled,
-          groupCostMultiplier: editor.groupCostMultiplier,
           modelAllowlist: editor.modelAllowlist,
           fallbackGroupIds: editor.fallbackGroupIds,
           modelFallbacks: buildModelFallbacksMap(editor.modelFallbackRows),
@@ -419,7 +436,6 @@ export function GroupsPage() {
       maxSwitches: 3,
       outlierMaxEjectionPct: 10,
       stickyEnabled: true,
-      groupCostMultiplier: 1,
       modelAllowlist: [],
       fallbackGroupIds: [],
       modelFallbacks: {},
@@ -441,8 +457,40 @@ export function GroupsPage() {
   const availableFallbackGroups = useMemo(() => {
     if (!activeGroup || !editor) return [];
     const chosen = new Set(editor.fallbackGroupIds);
-    return groups.filter((g) => g.id !== activeGroup.id && !chosen.has(g.id));
-  }, [activeGroup, editor, groups]);
+    const q = fallbackSearch.trim().toLowerCase();
+    return groups.filter((g) => {
+      if (g.id === activeGroup.id || chosen.has(g.id)) return false;
+      if (!q) return true;
+      return `${g.name} ${g.slug}`.toLowerCase().includes(q);
+    });
+  }, [activeGroup, editor, fallbackSearch, groups]);
+
+  const filteredDirectoryGroups = useMemo(() => {
+    const q = directorySearch.trim().toLowerCase();
+    return groups.filter((g) => {
+      if (directoryStrategyFilter === "auto" && !isAutoStrategy(g.routingStrategy)) {
+        return false;
+      }
+      if (directoryStrategyFilter === "manual" && isAutoStrategy(g.routingStrategy)) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = `${g.name} ${g.slug} ${g.description ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [directorySearch, directoryStrategyFilter, groups]);
+
+  const selectGroup = useCallback(
+    (target: RouteGroupView) => {
+      if (target.id === activeGroup?.id) return;
+      unsavedGuard.confirmOrRun(() => {
+        setSelectedGroupId(target.id);
+        setFallbackSearch("");
+        onSelectedGroupSlugChange?.(target.slug);
+      });
+    },
+    [activeGroup?.id, onSelectedGroupSlugChange, unsavedGuard],
+  );
 
   const availableUpstreams = useMemo(() => {
     if (!editor) return upstreams;
@@ -482,7 +530,7 @@ export function GroupsPage() {
             路由分组
           </h1>
           <p className="mt-0.5 text-sm text-muted">
-            按分组管理自动或手动路由策略、分组成本倍率、可调度模型规则与渠道密钥绑定
+            按分组管理自动或手动路由策略、可调度模型规则与渠道密钥绑定
           </p>
         </div>
 
@@ -511,165 +559,296 @@ export function GroupsPage() {
           </Button>
         </Card>
       ) : (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Tabs
-              selectedKey={activeGroup?.id ?? ""}
-              onSelectionChange={(key) => {
-                const nextId = String(key);
-                if (nextId === activeGroup?.id) return;
-                unsavedGuard.confirmOrRun(() => setSelectedGroupId(nextId));
-              }}
-              variant="primary"
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+          {/* Desktop Left Searchable Group Directory */}
+          <aside
+            className="hidden lg:flex lg:w-[272px] shrink-0 flex-col gap-3 rounded-2xl border border-border/80 bg-surface p-3 shadow-xs lg:sticky lg:top-4"
+            aria-label="路由分组导航目录"
+            data-testid="groups-directory-sidebar"
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs font-semibold tracking-wide text-muted">
+                分组目录
+              </span>
+              <span className="rounded bg-default/70 px-1.5 py-0.5 font-mono text-[11px] text-muted tabular-nums">
+                {filteredDirectoryGroups.length}/{groups.length}
+              </span>
+            </div>
+
+            <SearchField
+              aria-label="搜索分组"
+              fullWidth
+              variant="secondary"
+              value={directorySearch}
+              onChange={setDirectorySearch}
             >
-              <Tabs.ListContainer>
-                <Tabs.List aria-label="路由分组列表">
-                  {groups.map((g) => {
-                    const keyCount = g.effectiveKeyCount ?? 0;
-                    const groupMult = g.groupCostMultiplier ?? 1;
-                    return (
-                      <Tabs.Tab key={g.id} id={g.id}>
-                        <span className="flex items-center gap-1.5">
-                          <span>{g.name}</span>
-                          <span className="font-mono text-[11px] text-muted">
-                            ({g.slug})
-                          </span>
-                          <span className="rounded bg-default/70 px-1.5 py-0.5 text-[11px] text-muted tabular-nums">
-                            {keyCount} 密钥
-                          </span>
-                          {groupMult !== 1 && (
-                            <span className="rounded bg-accent/15 px-1.5 py-0.5 font-mono text-[11px] text-accent tabular-nums">
-                              分组倍率 ×{formatMultiplierCompact(groupMult)}
+              <SearchField.Group>
+                <SearchField.SearchIcon />
+                <SearchField.Input placeholder="搜索分组名称 / slug…" />
+                <SearchField.ClearButton />
+              </SearchField.Group>
+            </SearchField>
+
+            <div
+              className="grid grid-cols-3 gap-1 rounded-xl bg-default/55 p-1"
+              role="group"
+              aria-label="按路由模式筛选分组"
+            >
+              {(
+                [
+                  { id: "all", label: "全部" },
+                  { id: "auto", label: "自动" },
+                  { id: "manual", label: "手动" },
+                ] as const
+              ).map((tab) => {
+                const active = directoryStrategyFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setDirectoryStrategyFilter(tab.id)}
+                    className={`cursor-pointer rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-surface text-foreground shadow-2xs"
+                        : "text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredDirectoryGroups.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted">
+                未找到匹配的分组
+              </div>
+            ) : (
+              <div
+                className="flex max-h-[calc(100vh-16rem)] flex-col gap-1 overflow-y-auto pr-1"
+                data-testid="groups-directory-list"
+              >
+                {filteredDirectoryGroups.map((g) => {
+                  const isSelected = g.id === activeGroup?.id;
+                  const stratMeta = STRATEGY_META[g.routingStrategy];
+                  const showDistinctSlug =
+                    Boolean(g.slug.trim()) && g.slug.trim() !== g.name.trim();
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      data-testid={`group-nav-item-${g.slug}`}
+                      aria-current={isSelected ? "true" : undefined}
+                      onClick={() => selectGroup(g)}
+                      className={`group flex w-full cursor-pointer flex-col gap-1 rounded-xl border px-3 py-2 text-left transition-colors ${
+                        isSelected
+                          ? "border-accent/45 bg-accent/10 text-foreground shadow-2xs"
+                          : "border-transparent bg-transparent text-foreground hover:border-border/60 hover:bg-default/50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`truncate text-sm font-medium ${
+                            isSelected ? "text-accent" : "text-foreground"
+                          }`}
+                        >
+                          {g.name}
+                        </span>
+                        <span className="shrink-0 rounded bg-default/70 px-1.5 py-0.5 text-[11px] text-muted tabular-nums">
+                          {g.effectiveKeyCount ?? 0}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                        {showDistinctSlug ? (
+                          <span className="truncate font-mono">{g.slug}</span>
+                        ) : (
+                          <span />
+                        )}
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!g.enabled && (
+                            <span className="rounded bg-warning/15 px-1 py-0.2 text-[10px] text-warning">
+                              停用
                             </span>
                           )}
-                        </span>
-                        <Tabs.Indicator />
-                      </Tabs.Tab>
-                    );
-                  })}
-                </Tabs.List>
-              </Tabs.ListContainer>
-            </Tabs>
-
-            {activeGroup && editor && (
-              <div className="flex items-center gap-2">
-                {activeGroup.slug !== "default" && (
-                  <Button
-                    size="sm"
-                    variant="danger-soft"
-                    onPress={() => setDeleteTarget(activeGroup)}
-                  >
-                    <TrashBin className="size-3.5" />
-                    删除分组
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="primary"
-                  isDisabled={!dirty}
-                  isPending={saveGroupMutation.isPending}
-                  onPress={handleSave}
-                >
-                  <Check className="size-3.5" />
-                  {dirty ? "保存分组配置" : "已同步"}
-                </Button>
+                          <span
+                            className={`rounded px-1.5 py-0.2 text-[10px] ${
+                              stratMeta?.mode === "manual"
+                                ? "bg-warning/15 text-warning"
+                                : "bg-accent/12 text-accent"
+                            }`}
+                          >
+                            {stratMeta?.short ?? g.routingStrategy}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
-          </div>
+          </aside>
 
-          {activeGroup && editor && (
-            <div className="flex flex-col gap-5">
-              {/* Basic Metadata + Group Cost Multiplier + Strategy Selector */}
-              <Card className="border border-border/80 bg-surface p-5 shadow-xs">
-                <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-12">
-                  <div className="md:col-span-3">
-                    <TextField
-                      fullWidth
-                      value={editor.name}
-                      onChange={(name) => updateEditor((p) => ({ ...p, name }))}
-                    >
-                      <Label>分组名称</Label>
-                      <Input />
-                    </TextField>
-                  </div>
-                  <div className="md:col-span-2">
-                    <TextField
-                      fullWidth
-                      isReadOnly={activeGroup.slug === "default"}
-                      value={editor.slug}
-                      onChange={(slug) => updateEditor((p) => ({ ...p, slug }))}
-                    >
-                      <Label>分组标识 (Slug)</Label>
-                      <Input className="font-mono" />
-                    </TextField>
-                  </div>
-                  <div className="md:col-span-3">
-                    <TextField
-                      fullWidth
-                      value={editor.description}
-                      onChange={(description) =>
-                        updateEditor((p) => ({ ...p, description }))
-                      }
-                    >
-                      <Label>说明</Label>
-                      <Input placeholder="面向生产流量或特定团队的路由策略说明" />
-                    </TextField>
-                  </div>
-                  <div className="md:col-span-2">
-                    <NumberField
-                      fullWidth
-                      minValue={0.001}
-                      maxValue={100}
-                      formatOptions={{ maximumFractionDigits: 4 }}
-                      value={editor.groupCostMultiplier}
-                      onChange={(v) =>
-                        updateEditor((p) => ({
-                          ...p,
-                          groupCostMultiplier: v ?? 1,
-                        }))
-                      }
-                    >
-                      <Label>分组成本倍率</Label>
-                      <NumberField.Group>
-                        <NumberField.DecrementButton />
-                        <NumberField.Input />
-                        <NumberField.IncrementButton />
-                      </NumberField.Group>
-                    </NumberField>
-                  </div>
-                  <div className="flex items-end md:col-span-2">
-                    <Switch
-                      isSelected={editor.enabled}
-                      onChange={(enabled) => updateEditor((p) => ({ ...p, enabled }))}
-                    >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      <Switch.Content>
-                        <Label>启用分组</Label>
-                      </Switch.Content>
-                    </Switch>
-                  </div>
-                </div>
+          {/* Right Detail Workspace */}
+          <div className="flex min-w-0 flex-1 flex-col gap-5">
+            {/* Mobile / Narrow Switcher */}
+            <div className="flex flex-col gap-2 lg:hidden">
+              {groups.length > 6 && (
+                <SearchField
+                  aria-label="筛选路由分组"
+                  fullWidth
+                  variant="secondary"
+                  value={directorySearch}
+                  onChange={setDirectorySearch}
+                >
+                  <SearchField.Group>
+                    <SearchField.SearchIcon />
+                    <SearchField.Input placeholder="快速过滤分组名或标识…" />
+                    <SearchField.ClearButton />
+                  </SearchField.Group>
+                </SearchField>
+              )}
+              <Select
+                aria-label="选择路由分组"
+                fullWidth
+                value={activeGroup?.id ?? null}
+                onChange={(v) => {
+                  if (!v) return;
+                  const next = groups.find((item) => item.id === String(v));
+                  if (next) selectGroup(next);
+                }}
+              >
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox className="max-h-72 overflow-y-auto">
+                    {(filteredDirectoryGroups.length > 0
+                      ? filteredDirectoryGroups
+                      : groups
+                    ).map((g) => {
+                      const label = formatGroupDisplayLabel(g.name, g.slug);
+                      return (
+                        <ListBox.Item key={g.id} id={g.id} textValue={label}>
+                          {label} · {g.effectiveKeyCount ?? 0} 密钥
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      );
+                    })}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+            </div>
 
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-foreground">路由策略</h2>
-                    <p className="text-xs text-muted">
-                      在自动概率最优调度（默认）与手动优先级权重之间一键切换
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
+            {activeGroup && editor && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 bg-surface px-4 py-3 shadow-2xs">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <h2
+                      className="truncate text-base font-semibold text-foreground"
+                      data-testid="active-group-title"
+                    >
+                      {formatGroupDisplayLabel(activeGroup.name, activeGroup.slug)}
+                    </h2>
                     <Chip size="sm" variant="soft" color="default" className="tabular-nums">
-                      当前可用密钥：{activeGroup.effectiveKeyCount ?? 0} 把
+                      {activeGroup.effectiveKeyCount ?? 0} 密钥
                     </Chip>
-                    {editor.groupCostMultiplier !== 1 && (
-                      <Chip size="sm" variant="soft" color="accent" className="font-mono tabular-nums">
-                        分组倍率 ×{formatMultiplierCompact(editor.groupCostMultiplier)}
+                    {!activeGroup.enabled && (
+                      <Chip size="sm" variant="soft" color="warning">
+                        已停用
                       </Chip>
                     )}
                   </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {activeGroup.slug !== "default" && (
+                      <Button
+                        size="sm"
+                        variant="danger-soft"
+                        onPress={() => setDeleteTarget(activeGroup)}
+                      >
+                        <TrashBin className="size-3.5" />
+                        删除分组
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      isDisabled={!dirty}
+                      isPending={saveGroupMutation.isPending}
+                      onPress={handleSave}
+                    >
+                      <Check className="size-3.5" />
+                      {dirty ? "保存分组配置" : "已同步"}
+                    </Button>
+                  </div>
                 </div>
+
+                <div className="flex flex-col gap-5">
+                  {/* Basic Metadata + Strategy Selector */}
+                  <Card className="border border-border/80 bg-surface p-5 shadow-xs">
+                    <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-12">
+                      <div className="md:col-span-3">
+                        <TextField
+                          fullWidth
+                          value={editor.name}
+                          onChange={(name) => updateEditor((p) => ({ ...p, name }))}
+                        >
+                          <Label>分组名称</Label>
+                          <Input />
+                        </TextField>
+                      </div>
+                      <div className="md:col-span-3">
+                        <TextField
+                          fullWidth
+                          isReadOnly={activeGroup.slug === "default"}
+                          value={editor.slug}
+                          onChange={(slug) => updateEditor((p) => ({ ...p, slug }))}
+                        >
+                          <Label>分组标识 (Slug)</Label>
+                          <Input className="font-mono" />
+                        </TextField>
+                      </div>
+                      <div className="md:col-span-4">
+                        <TextField
+                          fullWidth
+                          value={editor.description}
+                          onChange={(description) =>
+                            updateEditor((p) => ({ ...p, description }))
+                          }
+                        >
+                          <Label>说明</Label>
+                          <Input placeholder="面向生产流量或特定团队的路由策略说明" />
+                        </TextField>
+                      </div>
+                      <div className="flex items-end md:col-span-2">
+                        <Switch
+                          isSelected={editor.enabled}
+                          onChange={(enabled) => updateEditor((p) => ({ ...p, enabled }))}
+                        >
+                          <Switch.Control>
+                            <Switch.Thumb />
+                          </Switch.Control>
+                          <Switch.Content>
+                            <Label>启用分组</Label>
+                          </Switch.Content>
+                        </Switch>
+                      </div>
+                    </div>
+
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-sm font-semibold text-foreground">路由策略</h2>
+                        <p className="text-xs text-muted">
+                          在自动概率最优调度（默认）与手动优先级权重之间一键切换
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Chip size="sm" variant="soft" color="default" className="tabular-nums">
+                          当前可用密钥：{activeGroup.effectiveKeyCount ?? 0} 把
+                        </Chip>
+                      </div>
+                    </div>
 
                 <RoutingStrategyPicker
                   value={editor.routingStrategy}
@@ -943,12 +1122,27 @@ export function GroupsPage() {
                         </p>
                       </div>
 
-                      {availableFallbackGroups.length > 0 && (
-                        <div className="flex items-center gap-2">
+                      {(availableFallbackGroups.length > 0 || fallbackSearch.trim() !== "") && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {groups.length > 8 && (
+                            <SearchField
+                              aria-label="筛选兜底分组"
+                              variant="secondary"
+                              className="w-[160px]"
+                              value={fallbackSearch}
+                              onChange={setFallbackSearch}
+                            >
+                              <SearchField.Group>
+                                <SearchField.SearchIcon />
+                                <SearchField.Input placeholder="筛选兜底…" />
+                                <SearchField.ClearButton />
+                              </SearchField.Group>
+                            </SearchField>
+                          )}
                           <Select
                             aria-label="选择要添加的溢出兜底分组"
                             placeholder="添加兜底分组…"
-                            className="w-[200px]"
+                            className="w-[210px]"
                             value={addFallbackGroupId || null}
                             onChange={(v) => setAddFallbackGroupId(v ? String(v) : "")}
                           >
@@ -957,13 +1151,16 @@ export function GroupsPage() {
                               <Select.Indicator />
                             </Select.Trigger>
                             <Select.Popover>
-                              <ListBox>
-                                {availableFallbackGroups.map((g) => (
-                                  <ListBox.Item key={g.id} id={g.id} textValue={g.name}>
-                                    {g.name} ({g.slug})
-                                    <ListBox.ItemIndicator />
-                                  </ListBox.Item>
-                                ))}
+                              <ListBox className="max-h-64 overflow-y-auto">
+                                {availableFallbackGroups.map((g) => {
+                                  const label = formatGroupDisplayLabel(g.name, g.slug);
+                                  return (
+                                    <ListBox.Item key={g.id} id={g.id} textValue={label}>
+                                      {label}
+                                      <ListBox.ItemIndicator />
+                                    </ListBox.Item>
+                                  );
+                                })}
                               </ListBox>
                             </Select.Popover>
                           </Select>
@@ -981,6 +1178,7 @@ export function GroupsPage() {
                                 ],
                               }));
                               setAddFallbackGroupId("");
+                              setFallbackSearch("");
                             }}
                           >
                             <Plus className="size-3.5" />
@@ -998,6 +1196,8 @@ export function GroupsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         {editor.fallbackGroupIds.map((gid, idx) => {
                           const target = groupById.get(gid);
+                          const showDistinctSlug =
+                            target && target.slug.trim() !== target.name.trim();
                           return (
                             <div
                               key={gid}
@@ -1009,7 +1209,7 @@ export function GroupsPage() {
                               <span className="font-medium text-foreground">
                                 {target?.name ?? gid}
                               </span>
-                              {target && (
+                              {showDistinctSlug && (
                                 <span className="font-mono text-[11px] text-muted">
                                   ({target.slug})
                                 </span>
@@ -1304,7 +1504,7 @@ export function GroupsPage() {
                       绑定上游供应商 ({editor.bindings.length})
                     </h2>
                     <p className="text-xs text-muted">
-                      配置整渠道绑定、成本倍率覆盖与手动模式下的优先级/权重；支持与单密钥直接绑定组合调度
+                      配置整渠道绑定与手动模式下的优先级/权重；支持与单密钥直接绑定组合调度
                     </p>
                   </div>
 
@@ -1347,7 +1547,6 @@ export function GroupsPage() {
                                 upstreamId: addUpstreamId,
                                 priorityOverride: null,
                                 weightOverride: null,
-                                costMultiplierOverride: null,
                                 modelRewrites: {},
                               },
                             ],
@@ -1405,48 +1604,17 @@ export function GroupsPage() {
                             </div>
                             <span className="text-xs text-muted">
                               {upstream
-                                ? `${upstream.keys.length} 把密钥 · 默认倍率 ×${upstream.defaultCostMultiplier.toFixed(2)}`
+                                ? `${upstream.keys.length} 把密钥${
+                                    upstream.costMultiplier !== 1
+                                      ? ` · 渠道系数 ×${formatMultiplierCompact(upstream.costMultiplier)}`
+                                      : ""
+                                  }`
                                 : "上游详情加载中"}
                             </span>
                           </div>
 
-                          <div className="lg:col-span-2">
-                            <TextField
-                              fullWidth
-                              value={
-                                binding.costMultiplierOverride != null
-                                  ? String(binding.costMultiplierOverride)
-                                  : ""
-                              }
-                              onChange={(val) => {
-                                const n = val.trim() ? Number(val) : null;
-                                updateEditor((p) => ({
-                                  ...p,
-                                  bindings: p.bindings.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                          ...item,
-                                          costMultiplierOverride:
-                                            n !== null && Number.isFinite(n) ? n : null,
-                                        }
-                                      : item,
-                                  ),
-                                }));
-                              }}
-                            >
-                              <Label className="text-xs">成本倍率覆盖</Label>
-                              <Input
-                                placeholder={
-                                  upstream
-                                    ? `继承 ×${upstream.defaultCostMultiplier}`
-                                    : "继承"
-                                }
-                              />
-                            </TextField>
-                          </div>
-
                           <div
-                            className={`transition-opacity lg:col-span-2 ${
+                            className={`transition-opacity lg:col-span-3 ${
                               isAuto ? "opacity-45" : "opacity-100"
                             }`}
                             data-testid={`binding-priority-field-${idx}`}
@@ -1492,7 +1660,7 @@ export function GroupsPage() {
                           </div>
 
                           <div
-                            className={`transition-opacity lg:col-span-2 ${
+                            className={`transition-opacity lg:col-span-3 ${
                               isAuto ? "opacity-45" : "opacity-100"
                             }`}
                             data-testid={`binding-weight-field-${idx}`}
@@ -1588,11 +1756,15 @@ export function GroupsPage() {
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                      {directBoundKeys.map(({ key, upstream, costOverride }) => {
+                      {directBoundKeys.map(({ key, upstream }) => {
+                        const upstreamCoef =
+                          upstream.costMultiplier > 0 ? upstream.costMultiplier : 1;
+                        const groupMult =
+                          key.groupMultiplier > 0 ? key.groupMultiplier : 1;
                         const effectiveCost =
-                          costOverride ??
-                          key.costMultiplierOverride ??
-                          upstream.defaultCostMultiplier;
+                          key.effectiveCostMultiplier > 0
+                            ? key.effectiveCostMultiplier
+                            : upstreamCoef * groupMult;
                         return (
                           <div
                             key={key.id}
@@ -1618,7 +1790,10 @@ export function GroupsPage() {
                                 <span className="truncate">{upstream.name}</span>
                                 <span>·</span>
                                 <span className="font-mono tabular-nums">
-                                  ×{effectiveCost.toFixed(2)}
+                                  ×{formatMultiplierCompact(effectiveCost)}
+                                  {upstreamCoef !== 1
+                                    ? ` (${formatMultiplierCompact(upstreamCoef)}×${formatMultiplierCompact(groupMult)})`
+                                    : ""}
                                   {key.upstreamGroup ? ` · ${key.upstreamGroup}` : ""}
                                 </span>
                               </div>
@@ -1637,9 +1812,11 @@ export function GroupsPage() {
                 group={activeGroup}
                 suggestedModels={suggestedModels}
               />
-            </div>
-          )}
-        </>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Create Route Group Drawer */}

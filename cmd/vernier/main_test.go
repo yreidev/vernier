@@ -106,7 +106,7 @@ func TestEndToEnd_FullStackAdminIngressAndCheckpoint(t *testing.T) {
 		"name":"Mock Anthropic",
 		"protocol":"anthropic",
 		"baseUrl":"`+upstreamSrv.URL+`",
-		"defaultCostMultiplier":0.5
+		"costMultiplier":0.5
 	}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create upstream: %d %s", rec.Code, rec.Body.String())

@@ -306,8 +306,11 @@ func (f *fakeStore) UpdateUpstreamKeyRatio(
 	if !ok {
 		return nil, ErrNotFound
 	}
-	mult := multiplier
-	k.CostMultiplierOverride = &mult
+	if multiplier > 0 {
+		k.GroupMultiplier = multiplier
+	} else if k.GroupMultiplier <= 0 {
+		k.GroupMultiplier = 1.0
+	}
 	if upstreamGroup != "" {
 		k.UpstreamGroup = upstreamGroup
 	}
@@ -1252,11 +1255,12 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 		t.Fatalf("unexpected fetch-models response: %+v", fmResp)
 	}
 
-	// 2. Create New-API upstream without mgmt token first, create manual key with explicit groupIds
+	// 2. Create New-API upstream with channel discount 0.5 without mgmt token first, create manual key with explicit groupIds
 	rec = doJSON(http.MethodPost, "/api/admin/upstreams", `{
 		"name":"NewAPI Relay",
 		"protocol":"openai_chat",
 		"baseUrl":"`+upstreamSrv.URL+`",
+		"costMultiplier":0.5,
 		"upstreamType":"new_api"
 	}`)
 	if rec.Code != http.StatusCreated {
@@ -1264,8 +1268,8 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 	}
 	var upView gen.UpstreamView
 	_ = json.Unmarshal(rec.Body.Bytes(), &upView)
-	if upView.UpstreamType != gen.NewApi {
-		t.Fatalf("expected upstreamType new_api, got %q", upView.UpstreamType)
+	if upView.UpstreamType != gen.NewApi || upView.CostMultiplier != 0.5 {
+		t.Fatalf("expected upstreamType new_api and costMultiplier 0.5, got type=%q cost=%v", upView.UpstreamType, upView.CostMultiplier)
 	}
 
 	rec = doJSON(http.MethodPost, "/api/admin/upstreams/"+upView.Id+"/keys", `{
@@ -1281,6 +1285,9 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &keyView)
 	if len(keyView.GroupIds) != 1 || keyView.GroupIds[0] != "grp_default" {
 		t.Fatalf("expected groupIds [grp_default], got %v", keyView.GroupIds)
+	}
+	if keyView.GroupMultiplier != 1.0 || keyView.EffectiveCostMultiplier != 0.5 {
+		t.Fatalf("expected default groupMultiplier=1.0 and effectiveCostMultiplier=0.5, got group=%v eff=%v", keyView.GroupMultiplier, keyView.EffectiveCostMultiplier)
 	}
 
 	// Verify UpdateUpstreamKey omitting groupIds keeps existing GroupIds intact!
@@ -1311,6 +1318,9 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &srResp)
 	if srResp.Status != gen.Synced || srResp.Multiplier == nil || *srResp.Multiplier != 0.6 {
 		t.Fatalf("expected synced 0.6, got %+v", srResp)
+	}
+	if srResp.Key == nil || srResp.Key.GroupMultiplier != 0.6 || srResp.Key.EffectiveCostMultiplier < 0.2999 || srResp.Key.EffectiveCostMultiplier > 0.3001 {
+		t.Fatalf("expected synced key groupMultiplier=0.6 and effectiveCostMultiplier=0.3 (0.5*0.6), got %+v", srResp.Key)
 	}
 
 	// 4. POST /upstreams/{upstreamId}/sync-ratios
@@ -1359,7 +1369,6 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 		"slug":"svip",
 		"name":"SVIP",
 		"routingStrategy":"auto_cost",
-		"groupCostMultiplier":1.2,
 		"modelAllowlist":["claude-*","gpt-*"]
 	}`)
 	if rec.Code != http.StatusOK {
@@ -1367,7 +1376,7 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 	}
 	var updatedGroupView gen.RouteGroupView
 	_ = json.Unmarshal(rec.Body.Bytes(), &updatedGroupView)
-	if updatedGroupView.EffectiveKeyCount != 1 || updatedGroupView.GroupCostMultiplier != 1.2 || len(updatedGroupView.ModelAllowlist) != 2 {
+	if updatedGroupView.EffectiveKeyCount != 1 || len(updatedGroupView.ModelAllowlist) != 2 {
 		t.Fatalf("unexpected updated svip group view: %+v", updatedGroupView)
 	}
 

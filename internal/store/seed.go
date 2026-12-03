@@ -139,7 +139,6 @@ func (s *Store) SeedDefaults(ctx context.Context) error {
 			MaxSwitches:           3,
 			OutlierMaxEjectionPct: 10,
 			StickyEnabled:         true,
-			GroupCostMultiplier:   1.0,
 			ModelAllowlistJSON:    "[]",
 			FallbackGroupIDsJSON:  "[]",
 			ModelFallbacksJSON:    "{}",

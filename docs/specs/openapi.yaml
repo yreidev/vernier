@@ -1506,10 +1506,12 @@ components:
           type: object
           additionalProperties:
             type: string
-        defaultCostMultiplier:
+        costMultiplier:
           type: number
           format: double
           default: 1.0
+          minimum: 0.0001
+          description: Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0), multiplied with each key's groupMultiplier
         defaultPriority:
           type: integer
           default: 100
@@ -1571,7 +1573,7 @@ components:
         - proxyUrl
         - authHeader
         - extraHeaders
-        - defaultCostMultiplier
+        - costMultiplier
         - defaultPriority
         - defaultWeight
         - supportedModels
@@ -1608,9 +1610,10 @@ components:
           type: object
           additionalProperties:
             type: string
-        defaultCostMultiplier:
+        costMultiplier:
           type: number
           format: double
+          description: Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0)
         defaultPriority:
           type: integer
         defaultWeight:
@@ -1690,10 +1693,12 @@ components:
         weightOverride:
           type: integer
           nullable: true
-        costMultiplierOverride:
+        groupMultiplier:
           type: number
           format: double
-          nullable: true
+          default: 1.0
+          minimum: 0.0001
+          description: Key-level upstream billing group multiplier (default 1.0), multiplied by upstream.costMultiplier
         modelAllowlist:
           type: array
           items:
@@ -1737,10 +1742,11 @@ components:
         weightOverride:
           type: integer
           nullable: true
-        costMultiplierOverride:
+        groupMultiplier:
           type: number
           format: double
-          nullable: true
+          minimum: 0.0001
+          description: Key-level upstream billing group multiplier, multiplied by upstream.costMultiplier
         modelAllowlist:
           type: array
           items:
@@ -1772,6 +1778,8 @@ components:
         - maxConcurrency
         - rpmLimit
         - tpmLimit
+        - groupMultiplier
+        - effectiveCostMultiplier
         - modelAllowlist
         - modelSyncExclusions
         - disabledCapabilities
@@ -1817,10 +1825,16 @@ components:
         weightOverride:
           type: integer
           nullable: true
-        costMultiplierOverride:
+        groupMultiplier:
           type: number
           format: double
-          nullable: true
+          default: 1.0
+          minimum: 0.0001
+          description: Key-level upstream billing group multiplier (default 1.0), multiplied by upstream.costMultiplier
+        effectiveCostMultiplier:
+          type: number
+          format: double
+          description: Computed supplier cost multiplier (upstream.costMultiplier * key.groupMultiplier)
         modelAllowlist:
           type: array
           items:
@@ -1948,6 +1962,7 @@ components:
           type: number
           format: double
           nullable: true
+          description: Synced upstream billing group ratio written to key.groupMultiplier without overwriting upstream.costMultiplier
         upstreamGroup:
           type: string
         message:
@@ -2206,10 +2221,6 @@ components:
         weightOverride:
           type: integer
           nullable: true
-        costMultiplierOverride:
-          type: number
-          format: double
-          nullable: true
         modelRewrites:
           type: object
           additionalProperties:
@@ -2241,10 +2252,6 @@ components:
           nullable: true
         weightOverride:
           type: integer
-          nullable: true
-        costMultiplierOverride:
-          type: number
-          format: double
           nullable: true
 
     RouteGroupUpsertRequest:
@@ -2283,10 +2290,6 @@ components:
         stickyEnabled:
           type: boolean
           default: true
-        groupCostMultiplier:
-          type: number
-          format: double
-          default: 1.0
         modelAllowlist:
           type: array
           items:
@@ -2348,7 +2351,6 @@ components:
         - maxSwitches
         - outlierMaxEjectionPct
         - stickyEnabled
-        - groupCostMultiplier
         - modelAllowlist
         - fallbackGroupIds
         - modelFallbacks
@@ -2385,9 +2387,6 @@ components:
           type: integer
         stickyEnabled:
           type: boolean
-        groupCostMultiplier:
-          type: number
-          format: double
         modelAllowlist:
           type: array
           items:

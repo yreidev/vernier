@@ -415,8 +415,9 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 			// 1. Update existing managed key (NEVER touches manual keys where ManagedSource == "").
 			cp := *existingManaged
 			if !meta.IsAuto && meta.Ratio > 0 {
-				r := meta.Ratio
-				cp.CostMultiplierOverride = &r
+				cp.GroupMultiplier = meta.Ratio
+			} else if cp.GroupMultiplier <= 0 {
+				cp.GroupMultiplier = 1.0
 			}
 			cp.ModelAllowlist = finalModels
 			cp.UpstreamGroup = gName
@@ -469,6 +470,7 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 						ModelSyncExclusions: []string{},
 						GroupIDs:            []string{},
 						UpstreamGroup:       gName,
+						GroupMultiplier:     1.0,
 						ManagedSource:       "new_api",
 						ManagedTokenID:      adoptTok.ID,
 						RatioSource:         "new_api",
@@ -478,8 +480,7 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 						UpdatedAt:           now,
 					}
 					if !meta.IsAuto && meta.Ratio > 0 {
-						r := meta.Ratio
-						nk.CostMultiplierOverride = &r
+						nk.GroupMultiplier = meta.Ratio
 					}
 					if err := s.store.CreateUpstreamKey(ctx, nk); err != nil {
 						itemErr = err
@@ -546,13 +547,13 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 							ManagedTokenID:      tokID,
 							RatioSource:         "new_api",
 							RatioSyncedAt:       &now,
+							GroupMultiplier:     1.0,
 							Enabled:             true,
 							CreatedAt:           now,
 							UpdatedAt:           now,
 						}
 						if !meta.IsAuto && meta.Ratio > 0 {
-							r := meta.Ratio
-							nk.CostMultiplierOverride = &r
+							nk.GroupMultiplier = meta.Ratio
 						}
 						if err := s.store.CreateUpstreamKey(ctx, nk); err != nil {
 							itemErr = err
@@ -870,7 +871,6 @@ func (s *Service) findOrCreateRouteGroupForUpstreamGroup(
 		MaxSwitches:           3,
 		OutlierMaxEjectionPct: 10,
 		StickyEnabled:         true,
-		GroupCostMultiplier:   1.0,
 		ModelAllowlist:        []string{},
 		Bindings:              []domain.GroupUpstreamBinding{},
 		KeyBindings:           []domain.GroupKeyBinding{},

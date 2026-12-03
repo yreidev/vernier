@@ -26,7 +26,6 @@ import {
 } from "@heroui/react";
 import {
   ArrowsRotateRight,
-  Check,
   ChevronDown,
   ChevronRight,
   CircleDollar,
@@ -59,7 +58,9 @@ import {
   formatCompactNumber,
   formatDateTime,
   formatDurationSec,
+  formatGroupDisplayLabel,
   formatMs,
+  formatMultiplierCompact,
   formatRatioPct,
   parseCsvList,
   parseJsonObject,
@@ -79,6 +80,7 @@ import {
 } from "../components/domain/HealthTierChip";
 import { CapabilityToggleGroup } from "../components/domain/CapabilityToggleGroup";
 import { ErrorRulesDrawer } from "../components/domain/ErrorRulesDrawer";
+import { GroupMultiSelectField } from "../components/domain/GroupMultiSelectField";
 import { ModelPickerField } from "../components/domain/ModelPickerField";
 import { NewApiGroupSyncDrawer } from "../components/domain/NewApiGroupSyncDrawer";
 
@@ -105,7 +107,7 @@ interface UpstreamFormState {
   proxyUrl: string;
   authHeader: string;
   extraHeadersJson: string;
-  defaultCostMultiplier: number;
+  costMultiplier: number;
   defaultPriority: number;
   defaultWeight: number;
   supportedModels: string[];
@@ -135,7 +137,7 @@ const DEFAULT_UPSTREAM_FORM: UpstreamFormState = {
   proxyUrl: "",
   authHeader: "",
   extraHeadersJson: "{}",
-  defaultCostMultiplier: 1,
+  costMultiplier: 1,
   defaultPriority: 100,
   defaultWeight: 100,
   supportedModels: [],
@@ -165,7 +167,7 @@ interface KeyFormState {
   tpmLimit: number;
   priorityOverride: string;
   weightOverride: string;
-  costMultiplierOverride: string;
+  groupMultiplier: number;
   modelAllowlist: string[];
   modelSyncExclusions: string[];
   disabledCapabilities: Capability[];
@@ -182,7 +184,7 @@ const DEFAULT_KEY_FORM: KeyFormState = {
   tpmLimit: 0,
   priorityOverride: "",
   weightOverride: "",
-  costMultiplierOverride: "",
+  groupMultiplier: 1,
   modelAllowlist: [],
   modelSyncExclusions: [],
   disabledCapabilities: [],
@@ -200,13 +202,6 @@ function parseOptionalInt(raw: string): number | null {
   return Number.isFinite(n) ? Math.round(n) : null;
 }
 
-function parseOptionalFloat(raw: string): number | null {
-  const t = raw.trim();
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
-}
-
 function safeParseHeaders(raw: string): Record<string, string> | undefined {
   try {
     const parsed = parseJsonStringMap(raw);
@@ -220,7 +215,7 @@ function formatRatioSourceLabel(source?: string): string {
   if (!source) return "";
   if (source === "new_api") return "New-API 同步";
   if (source === "token_probe" || source === "auto" || source === "synced") return "自动探测";
-  if (source === "manual") return "手动覆盖";
+  if (source === "manual") return "手动设定";
   return "已同步";
 }
 
@@ -518,7 +513,7 @@ export function UpstreamsPage() {
           tpmLimit: key.tpmLimit ?? 0,
           priorityOverride: key.priorityOverride ?? null,
           weightOverride: key.weightOverride ?? null,
-          costMultiplierOverride: key.costMultiplierOverride ?? null,
+          groupMultiplier: key.groupMultiplier,
           modelAllowlist: key.modelAllowlist ?? [],
           modelSyncExclusions: key.modelSyncExclusions ?? [],
           disabledCapabilities: key.disabledCapabilities ?? [],
@@ -620,7 +615,7 @@ export function UpstreamsPage() {
       proxyUrl: item.proxyUrl ?? "",
       authHeader: item.authHeader ?? "",
       extraHeadersJson: JSON.stringify(item.extraHeaders ?? {}, null, 2),
-      defaultCostMultiplier: item.defaultCostMultiplier,
+      costMultiplier: item.costMultiplier,
       defaultPriority: item.defaultPriority,
       defaultWeight: item.defaultWeight,
       supportedModels: item.supportedModels ?? [],
@@ -687,7 +682,7 @@ export function UpstreamsPage() {
       proxyUrl: upstreamForm.proxyUrl.trim() || undefined,
       authHeader: upstreamForm.authHeader.trim() || undefined,
       extraHeaders,
-      defaultCostMultiplier: upstreamForm.defaultCostMultiplier,
+      costMultiplier: upstreamForm.costMultiplier,
       defaultPriority: upstreamForm.defaultPriority,
       defaultWeight: upstreamForm.defaultWeight,
       supportedModels: upstreamForm.supportedModels,
@@ -740,7 +735,7 @@ export function UpstreamsPage() {
       proxyUrl: u.proxyUrl || undefined,
       authHeader: u.authHeader || undefined,
       extraHeaders: u.extraHeaders ?? {},
-      defaultCostMultiplier: u.defaultCostMultiplier,
+      costMultiplier: u.costMultiplier,
       defaultPriority: u.defaultPriority,
       defaultWeight: u.defaultWeight,
       supportedModels: syncModelsSelection,
@@ -786,8 +781,7 @@ export function UpstreamsPage() {
       tpmLimit: key.tpmLimit ?? 0,
       priorityOverride: key.priorityOverride != null ? String(key.priorityOverride) : "",
       weightOverride: key.weightOverride != null ? String(key.weightOverride) : "",
-      costMultiplierOverride:
-        key.costMultiplierOverride != null ? String(key.costMultiplierOverride) : "",
+      groupMultiplier: key.groupMultiplier > 0 ? key.groupMultiplier : 1,
       modelAllowlist: key.modelAllowlist ?? [],
       modelSyncExclusions: key.modelSyncExclusions ?? [],
       disabledCapabilities: key.disabledCapabilities ?? [],
@@ -822,7 +816,7 @@ export function UpstreamsPage() {
       tpmLimit: Math.max(0, Math.round(keyForm.tpmLimit)),
       priorityOverride: parseOptionalInt(keyForm.priorityOverride),
       weightOverride: parseOptionalInt(keyForm.weightOverride),
-      costMultiplierOverride: parseOptionalFloat(keyForm.costMultiplierOverride),
+      groupMultiplier: keyForm.groupMultiplier > 0 ? keyForm.groupMultiplier : 1,
       modelAllowlist: keyForm.modelAllowlist,
       modelSyncExclusions: keyForm.modelSyncExclusions,
       disabledCapabilities: keyForm.disabledCapabilities,
@@ -1129,20 +1123,34 @@ export function UpstreamsPage() {
         );
       },
     }),
-    keyColumnHelper.accessor("costMultiplierOverride", {
-      header: "倍率 / 权重",
+    keyColumnHelper.accessor("effectiveCostMultiplier", {
+      header: "有效倍率 / 权重",
       cell: (info) => {
         const row = info.row.original;
-        const cost = row.costMultiplierOverride ?? upstream.defaultCostMultiplier;
+        const upstreamCoef = upstream.costMultiplier > 0 ? upstream.costMultiplier : 1;
+        const groupMult = row.groupMultiplier > 0 ? row.groupMultiplier : 1;
+        const effCost =
+          row.effectiveCostMultiplier > 0
+            ? row.effectiveCostMultiplier
+            : upstreamCoef * groupMult;
         const prio = row.priorityOverride ?? upstream.defaultPriority;
         const weight = row.weightOverride ?? upstream.defaultWeight;
         const ratioSourceText = formatRatioSourceLabel(row.ratioSource);
         return (
           <div className="flex flex-col text-xs tabular-nums whitespace-nowrap">
-            <span className="font-mono font-medium text-foreground">
-              ×{cost.toFixed(2)}
-              {row.upstreamGroup ? ` · ${row.upstreamGroup}` : ""}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-medium text-foreground">
+                ×{formatMultiplierCompact(effCost)}
+              </span>
+              {upstreamCoef !== 1 && (
+                <span className="font-mono text-[11px] text-muted">
+                  ({formatMultiplierCompact(upstreamCoef)}×{formatMultiplierCompact(groupMult)})
+                </span>
+              )}
+              {row.upstreamGroup && (
+                <span className="text-muted">· {row.upstreamGroup}</span>
+              )}
+            </div>
             <span className="text-muted">
               P{prio} · W{weight}
               {ratioSourceText ? ` · ${ratioSourceText}` : ""}
@@ -1304,17 +1312,20 @@ export function UpstreamsPage() {
               <Select.Indicator />
             </Select.Trigger>
             <Select.Popover>
-              <ListBox>
+              <ListBox className="max-h-72 overflow-y-auto">
                 <ListBox.Item id="all" textValue="全部路由分组">
                   全部路由分组
                   <ListBox.ItemIndicator />
                 </ListBox.Item>
-                {groups.map((g) => (
-                  <ListBox.Item key={g.id} id={g.id} textValue={g.name}>
-                    {g.name} ({g.slug})
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
-                ))}
+                {groups.map((g) => {
+                  const label = formatGroupDisplayLabel(g.name, g.slug);
+                  return (
+                    <ListBox.Item key={g.id} id={g.id} textValue={label}>
+                      {label}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  );
+                })}
               </ListBox>
             </Select.Popover>
           </Select>
@@ -1437,7 +1448,11 @@ export function UpstreamsPage() {
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted tabular-nums">
                         <span className="font-mono">{upstream.baseUrl}</span>
-                        <span>默认倍率 ×{upstream.defaultCostMultiplier.toFixed(2)}</span>
+                        {upstream.costMultiplier !== 1 && (
+                          <span className="font-mono font-medium text-accent">
+                            渠道系数 ×{formatMultiplierCompact(upstream.costMultiplier)}
+                          </span>
+                        )}
                         <span>
                           默认 P{upstream.defaultPriority} / W{upstream.defaultWeight}
                         </span>
@@ -1777,20 +1792,26 @@ export function UpstreamsPage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <NumberField
                   fullWidth
-                  minValue={0.001}
-                  maxValue={100}
-                  formatOptions={{ maximumFractionDigits: 4 }}
-                  value={upstreamForm.defaultCostMultiplier}
+                  minValue={0.0001}
+                  maxValue={1000}
+                  formatOptions={{ maximumFractionDigits: 6 }}
+                  value={upstreamForm.costMultiplier}
                   onChange={(v) =>
-                    setUpstreamForm((p) => ({ ...p, defaultCostMultiplier: v ?? 1 }))
+                    setUpstreamForm((p) => ({
+                      ...p,
+                      costMultiplier: v && v > 0 ? v : 1,
+                    }))
                   }
                 >
-                  <Label>默认成本倍率</Label>
+                  <Label>渠道成本系数（充值折扣）</Label>
                   <NumberField.Group>
                     <NumberField.DecrementButton />
                     <NumberField.Input />
                     <NumberField.IncrementButton />
                   </NumberField.Group>
+                  <Description className="text-xs">
+                    渠道级统一系数（5 折填 0.5、0.14 折填 0.14，默认 1.0）；同步倍率不覆盖此项
+                  </Description>
                 </NumberField>
 
                 <NumberField
@@ -2278,79 +2299,43 @@ export function UpstreamsPage() {
                 </NumberField>
               </div>
 
-              {/* Key-Level Multi-Group Chip Selector */}
+              {/* Key-Level Scalable Multi-Group Selector */}
               {groups.length > 0 && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <Label className="text-sm font-medium text-foreground">
-                        所属路由分组
-                      </Label>
-                      <Description className="text-xs">
-                        不选表示跟随整渠道绑定；一旦勾选特定分组，该密钥仅在所选分组内参与调度
-                      </Description>
-                    </div>
-                    {keyForm.groupIds.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-xs whitespace-nowrap"
-                        onPress={() => setKeyForm((p) => ({ ...p, groupIds: [] }))}
-                      >
-                        恢复跟随渠道
-                      </Button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap gap-2 rounded-xl border border-border/70 bg-surface-secondary/50 p-3">
-                    {groups.map((g) => {
-                      const active = keyForm.groupIds.includes(g.id);
-                      return (
-                        <button
-                          key={g.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() =>
-                            setKeyForm((p) => ({
-                              ...p,
-                              groupIds: active
-                                ? p.groupIds.filter((id) => id !== g.id)
-                                : [...p.groupIds, g.id],
-                            }))
-                          }
-                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? "border-accent bg-accent text-accent-foreground shadow-xs"
-                              : "border-border/80 bg-surface text-foreground hover:border-accent/50"
-                          }`}
-                        >
-                          {active && <Check className="size-3.5" />}
-                          <span>{g.name}</span>
-                          <span
-                            className={`font-mono text-[11px] ${
-                              active ? "text-accent-foreground/80" : "text-muted"
-                            }`}
-                          >
-                            ({g.slug})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                <GroupMultiSelectField
+                  groups={groups}
+                  value={keyForm.groupIds}
+                  onChange={(groupIds) => setKeyForm((p) => ({ ...p, groupIds }))}
+                  label="所属路由分组"
+                  description="不选表示跟随整渠道绑定；一旦勾选特定分组，该密钥仅在所选分组内参与调度"
+                  emptySelectionText="跟随渠道绑定"
+                  clearButtonLabel="恢复跟随渠道"
+                />
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <TextField
+                <NumberField
                   fullWidth
-                  value={keyForm.costMultiplierOverride}
-                  onChange={(costMultiplierOverride) =>
-                    setKeyForm((p) => ({ ...p, costMultiplierOverride }))
+                  minValue={0.0001}
+                  maxValue={1000}
+                  formatOptions={{ maximumFractionDigits: 6 }}
+                  value={keyForm.groupMultiplier}
+                  onChange={(v) =>
+                    setKeyForm((p) => ({
+                      ...p,
+                      groupMultiplier: v && v > 0 ? v : 1,
+                    }))
                   }
                 >
-                  <Label>成本倍率覆盖</Label>
-                  <Input placeholder="继承渠道默认" />
-                </TextField>
+                  <Label>上游分组倍率</Label>
+                  <NumberField.Group>
+                    <NumberField.DecrementButton />
+                    <NumberField.Input />
+                    <NumberField.IncrementButton />
+                  </NumberField.Group>
+                  <Description className="text-xs">
+                    上游对应分组倍率（默认 1.0）；同步倍率仅更新此项
+                  </Description>
+                </NumberField>
 
                 <TextField
                   fullWidth
@@ -2374,6 +2359,24 @@ export function UpstreamsPage() {
                   <Input placeholder="继承渠道默认" />
                 </TextField>
               </div>
+
+              {(targetUpstreamForKey?.costMultiplier ?? 1) !== 1 && (
+                <div
+                  className="rounded-xl border border-accent/30 bg-accent/5 px-3 py-2 text-xs text-foreground tabular-nums"
+                  data-testid="key-effective-multiplier-preview"
+                >
+                  实际进货倍率 = 渠道 ×
+                  {formatMultiplierCompact(targetUpstreamForKey?.costMultiplier ?? 1)}{" "}
+                  × 分组 ×{formatMultiplierCompact(keyForm.groupMultiplier)} ={" "}
+                  <span className="font-mono font-semibold text-accent">
+                    ×
+                    {formatMultiplierCompact(
+                      (targetUpstreamForKey?.costMultiplier ?? 1) *
+                        keyForm.groupMultiplier,
+                    )}
+                  </span>
+                </div>
+              )}
 
               <ModelPickerField
                 label="允许模型"
@@ -2594,54 +2597,19 @@ export function UpstreamsPage() {
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body className="flex flex-col gap-3 py-2">
-              <p className="text-xs text-muted">
-                勾选目标路由分组后，所选密钥将仅在这些分组内参与调度；全不选并确认则恢复为「跟随渠道」。
-              </p>
-              {groups.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted">
-                  暂无本地路由分组
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-2 rounded-xl border border-border/70 bg-surface-secondary/50 p-3">
-                  {groups.map((g) => {
-                    const active =
-                      batchGroupsModalState?.selectedGroupIds.includes(g.id) ?? false;
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          setBatchGroupsModalState((prev) => {
-                            if (!prev) return null;
-                            return {
-                              ...prev,
-                              selectedGroupIds: active
-                                ? prev.selectedGroupIds.filter((id) => id !== g.id)
-                                : [...prev.selectedGroupIds, g.id],
-                            };
-                          })
-                        }
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                          active
-                            ? "border-accent bg-accent text-accent-foreground shadow-xs"
-                            : "border-border/80 bg-surface text-foreground hover:border-accent/50"
-                        }`}
-                      >
-                        {active && <Check className="size-3.5" />}
-                        <span>{g.name}</span>
-                        <span
-                          className={`font-mono text-[11px] ${
-                            active ? "text-accent-foreground/80" : "text-muted"
-                          }`}
-                        >
-                          ({g.slug})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <GroupMultiSelectField
+                groups={groups}
+                value={batchGroupsModalState?.selectedGroupIds ?? []}
+                onChange={(selectedGroupIds) =>
+                  setBatchGroupsModalState((prev) =>
+                    prev ? { ...prev, selectedGroupIds } : null,
+                  )
+                }
+                label="目标路由分组"
+                description="勾选目标路由分组后，所选密钥将仅在这些分组内参与调度；全不选并确认则恢复为「跟随渠道」。"
+                emptySelectionText="恢复跟随渠道"
+                clearButtonLabel="全不选（恢复跟随渠道）"
+              />
             </Modal.Body>
             <Modal.Footer>
               <Button

@@ -30,7 +30,10 @@ import {
   type RouteGroupView,
   type UpstreamView,
 } from "../../api/client";
-import { summarizeErrorText } from "../../lib/format";
+import {
+  formatGroupDisplayLabel,
+  summarizeErrorText,
+} from "../../lib/format";
 import { ProtocolChip } from "./HealthTierChip";
 
 type BindMode = NewApiSyncGroupSelection["bindMode"];
@@ -178,7 +181,7 @@ export function NewApiGroupSyncDrawer({
               proxyUrl: upstream.proxyUrl || undefined,
               authHeader: upstream.authHeader || undefined,
               extraHeaders: upstream.extraHeaders ?? {},
-              defaultCostMultiplier: upstream.defaultCostMultiplier,
+              costMultiplier: upstream.costMultiplier,
               defaultPriority: upstream.defaultPriority,
               defaultWeight: upstream.defaultWeight,
               supportedModels: upstream.supportedModels ?? [],
@@ -514,13 +517,16 @@ export function NewApiGroupSyncDrawer({
                         <Select.Indicator />
                       </Select.Trigger>
                       <Select.Popover>
-                        <ListBox>
-                          {groups.map((g) => (
-                            <ListBox.Item key={g.id} id={g.id} textValue={g.name}>
-                              {g.name} ({g.slug})
-                              <ListBox.ItemIndicator />
-                            </ListBox.Item>
-                          ))}
+                        <ListBox className="max-h-72 overflow-y-auto">
+                          {groups.map((g) => {
+                            const label = formatGroupDisplayLabel(g.name, g.slug);
+                            return (
+                              <ListBox.Item key={g.id} id={g.id} textValue={label}>
+                                {label}
+                                <ListBox.ItemIndicator />
+                              </ListBox.Item>
+                            );
+                          })}
                         </ListBox>
                       </Select.Popover>
                     </Select>

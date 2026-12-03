@@ -42,6 +42,15 @@ function ProtectedShellLayout() {
 
   const handleNavigate = useCallback(
     (path: string) => {
+      if (path.startsWith("/groups?")) {
+        const params = new URLSearchParams(path.slice("/groups?".length));
+        const group = params.get("group")?.trim() || undefined;
+        void router.navigate({
+          to: "/groups",
+          search: group ? { group } : {},
+        });
+        return;
+      }
       void router.navigate({ to: path });
     },
     [router],
@@ -89,10 +98,37 @@ const upstreamsRoute = createRoute({
   component: UpstreamsPage,
 });
 
+function GroupsRouteView() {
+  const router = useRouter();
+  const { group } = groupsRoute.useSearch();
+  const handleSelectedGroupSlugChange = useCallback(
+    (slug: string) => {
+      void router.navigate({
+        to: "/groups",
+        search: slug ? { group: slug } : {},
+        replace: true,
+      });
+    },
+    [router],
+  );
+  return (
+    <GroupsPage
+      initialGroupSlug={group}
+      onSelectedGroupSlugChange={handleSelectedGroupSlugChange}
+    />
+  );
+}
+
 const groupsRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: "/groups",
-  component: GroupsPage,
+  validateSearch: (search: Record<string, unknown>): { group?: string } => ({
+    group:
+      typeof search.group === "string" && search.group.trim()
+        ? search.group.trim()
+        : undefined,
+  }),
+  component: GroupsRouteView,
 });
 
 const keysRoute = createRoute({

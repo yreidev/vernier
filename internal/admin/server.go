@@ -1032,32 +1032,32 @@ func (s *Server) CreateUpstream(ctx context.Context, request gen.CreateUpstreamR
 
 	now := s.nowFn().UTC()
 	u := &domain.Upstream{
-		ID:                    newID("up"),
-		Name:                  name,
-		Protocol:              domain.Protocol(b.Protocol),
-		BaseURL:               baseURL,
-		ProxyURL:              strings.TrimSpace(derefString(b.ProxyUrl)),
-		AuthHeader:            strings.TrimSpace(derefString(b.AuthHeader)),
-		ExtraHeaders:          nonNilStringMap(derefMap(b.ExtraHeaders)),
-		DefaultCostMultiplier: defaultPositiveFloat(b.DefaultCostMultiplier, 1.0),
-		DefaultPriority:       derefIntDefault(b.DefaultPriority, 100),
-		DefaultWeight:         derefPositiveIntDefault(b.DefaultWeight, 100),
-		SupportedModels:       nonNilStrings(derefStrings(b.SupportedModels)),
-		ModelAliases:          nonNilStringMap(derefMap(b.ModelAliases)),
-		ProbeModel:            strings.TrimSpace(derefString(b.ProbeModel)),
-		ParamOverrides:        nonNilAnyMap(derefAnyMap(b.ParamOverrides)),
-		ParamDeletes:          nonNilStrings(derefStrings(b.ParamDeletes)),
-		HeaderOverrides:       nonNilStringMap(derefMap(b.HeaderOverrides)),
-		HeaderDeletes:         nonNilStrings(derefStrings(b.HeaderDeletes)),
-		DisabledCapabilities:  disabledCaps,
-		UpstreamType:          upstreamType,
-		MgmtUserID:            strings.TrimSpace(derefString(b.MgmtUserId)),
-		MgmtTokenPlain:        mgmtToken,
-		MgmtTokenHint:         mgmtHint,
-		SyncConfig:            syncCfg,
-		Enabled:               derefBoolDefault(b.Enabled, true),
-		CreatedAt:             now,
-		UpdatedAt:             now,
+		ID:                   newID("up"),
+		Name:                 name,
+		Protocol:             domain.Protocol(b.Protocol),
+		BaseURL:              baseURL,
+		ProxyURL:             strings.TrimSpace(derefString(b.ProxyUrl)),
+		AuthHeader:           strings.TrimSpace(derefString(b.AuthHeader)),
+		ExtraHeaders:         nonNilStringMap(derefMap(b.ExtraHeaders)),
+		CostMultiplier:       defaultPositiveFloat(b.CostMultiplier, 1.0),
+		DefaultPriority:      derefIntDefault(b.DefaultPriority, 100),
+		DefaultWeight:        derefPositiveIntDefault(b.DefaultWeight, 100),
+		SupportedModels:      nonNilStrings(derefStrings(b.SupportedModels)),
+		ModelAliases:         nonNilStringMap(derefMap(b.ModelAliases)),
+		ProbeModel:           strings.TrimSpace(derefString(b.ProbeModel)),
+		ParamOverrides:       nonNilAnyMap(derefAnyMap(b.ParamOverrides)),
+		ParamDeletes:         nonNilStrings(derefStrings(b.ParamDeletes)),
+		HeaderOverrides:      nonNilStringMap(derefMap(b.HeaderOverrides)),
+		HeaderDeletes:        nonNilStrings(derefStrings(b.HeaderDeletes)),
+		DisabledCapabilities: disabledCaps,
+		UpstreamType:         upstreamType,
+		MgmtUserID:           strings.TrimSpace(derefString(b.MgmtUserId)),
+		MgmtTokenPlain:       mgmtToken,
+		MgmtTokenHint:        mgmtHint,
+		SyncConfig:           syncCfg,
+		Enabled:              derefBoolDefault(b.Enabled, true),
+		CreatedAt:            now,
+		UpdatedAt:            now,
 	}
 
 	if err := s.store.CreateUpstream(ctx, u); err != nil {
@@ -1105,8 +1105,10 @@ func (s *Server) UpdateUpstream(ctx context.Context, request gen.UpdateUpstreamR
 	if b.ExtraHeaders != nil {
 		existing.ExtraHeaders = nonNilStringMap(*b.ExtraHeaders)
 	}
-	if b.DefaultCostMultiplier != nil && *b.DefaultCostMultiplier > 0 {
-		existing.DefaultCostMultiplier = *b.DefaultCostMultiplier
+	if b.CostMultiplier != nil && *b.CostMultiplier > 0 {
+		existing.CostMultiplier = *b.CostMultiplier
+	} else if existing.CostMultiplier <= 0 {
+		existing.CostMultiplier = 1.0
 	}
 	if b.DefaultPriority != nil {
 		existing.DefaultPriority = *b.DefaultPriority
@@ -1303,7 +1305,7 @@ func (s *Server) SyncUpstreamAllRatios(ctx context.Context, request gen.SyncUpst
 	now := s.nowFn()
 	results := make([]gen.SyncKeyRatioResponse, 0, len(res.Results))
 	for i := range res.Results {
-		results = append(results, s.toSyncKeyRatioResponse(&res.Results[i], now))
+		results = append(results, s.toSyncKeyRatioResponse(ctx, &res.Results[i], now))
 	}
 	if res.SyncedCount > 0 {
 		s.reloadRouting(ctx)
@@ -1474,7 +1476,8 @@ func (s *Server) CreateUpstreamKey(ctx context.Context, request gen.CreateUpstre
 	if name == "" || secret == "" {
 		return gen.CreateUpstreamKey400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", "name and secret are required")}, nil
 	}
-	if _, err := s.store.GetUpstream(ctx, request.UpstreamId); err != nil {
+	upstream, err := s.store.GetUpstream(ctx, request.UpstreamId)
+	if err != nil {
 		return gen.CreateUpstreamKey400JSONResponse{ErrorResponseJSONResponse: apiErr("upstream_not_found", "upstream not found")}, nil
 	}
 
@@ -1485,31 +1488,31 @@ func (s *Server) CreateUpstreamKey(ctx context.Context, request gen.CreateUpstre
 
 	now := s.nowFn().UTC()
 	ratioSource := ""
-	if b.CostMultiplierOverride != nil {
+	if b.GroupMultiplier != nil && *b.GroupMultiplier > 0 {
 		ratioSource = "manual"
 	}
 	k := &domain.UpstreamKey{
-		ID:                     newID("uk"),
-		UpstreamID:             request.UpstreamId,
-		Name:                   name,
-		SecretPlain:            secret,
-		SecretHint:             maskSecret(secret),
-		MaxConcurrency:         derefIntDefault(b.MaxConcurrency, 10),
-		RPMLimit:               clampNonNegativeInt(derefIntDefault(b.RpmLimit, 0)),
-		TPMLimit:               clampNonNegativeInt(derefIntDefault(b.TpmLimit, 0)),
-		PriorityOverride:       b.PriorityOverride,
-		WeightOverride:         b.WeightOverride,
-		CostMultiplierOverride: b.CostMultiplierOverride,
-		ModelAllowlist:         nonNilStrings(derefStrings(b.ModelAllowlist)),
-		ModelSyncExclusions:    nonNilStrings(derefStrings(b.ModelSyncExclusions)),
-		DisabledCapabilities:   disabledCaps,
-		GroupIDs:               nonNilStrings(derefStrings(b.GroupIds)),
-		GroupIDsSet:            b.GroupIds != nil,
-		UpstreamGroup:          strings.TrimSpace(derefString(b.UpstreamGroup)),
-		RatioSource:            ratioSource,
-		Enabled:                derefBoolDefault(b.Enabled, true),
-		CreatedAt:              now,
-		UpdatedAt:              now,
+		ID:                   newID("uk"),
+		UpstreamID:           request.UpstreamId,
+		Name:                 name,
+		SecretPlain:          secret,
+		SecretHint:           maskSecret(secret),
+		MaxConcurrency:       derefIntDefault(b.MaxConcurrency, 10),
+		RPMLimit:             clampNonNegativeInt(derefIntDefault(b.RpmLimit, 0)),
+		TPMLimit:             clampNonNegativeInt(derefIntDefault(b.TpmLimit, 0)),
+		PriorityOverride:     b.PriorityOverride,
+		WeightOverride:       b.WeightOverride,
+		GroupMultiplier:      defaultPositiveFloat(b.GroupMultiplier, 1.0),
+		ModelAllowlist:       nonNilStrings(derefStrings(b.ModelAllowlist)),
+		ModelSyncExclusions:  nonNilStrings(derefStrings(b.ModelSyncExclusions)),
+		DisabledCapabilities: disabledCaps,
+		GroupIDs:             nonNilStrings(derefStrings(b.GroupIds)),
+		GroupIDsSet:          b.GroupIds != nil,
+		UpstreamGroup:        strings.TrimSpace(derefString(b.UpstreamGroup)),
+		RatioSource:          ratioSource,
+		Enabled:              derefBoolDefault(b.Enabled, true),
+		CreatedAt:            now,
+		UpdatedAt:            now,
 	}
 
 	if err := s.store.CreateUpstreamKey(ctx, k); err != nil {
@@ -1519,7 +1522,7 @@ func (s *Server) CreateUpstreamKey(ctx context.Context, request gen.CreateUpstre
 		return nil, err
 	}
 	s.reloadRouting(ctx)
-	return gen.CreateUpstreamKey201JSONResponse(s.toUpstreamKeyView(k, now)), nil
+	return gen.CreateUpstreamKey201JSONResponse(s.toUpstreamKeyView(upstream, k, now)), nil
 }
 
 func (s *Server) UpdateUpstreamKey(ctx context.Context, request gen.UpdateUpstreamKeyRequestObject) (gen.UpdateUpstreamKeyResponseObject, error) {
@@ -1560,7 +1563,14 @@ func (s *Server) UpdateUpstreamKey(ctx context.Context, request gen.UpdateUpstre
 	}
 	existing.PriorityOverride = b.PriorityOverride
 	existing.WeightOverride = b.WeightOverride
-	existing.CostMultiplierOverride = b.CostMultiplierOverride
+	if b.GroupMultiplier != nil && *b.GroupMultiplier > 0 {
+		if existing.GroupMultiplier != *b.GroupMultiplier {
+			existing.RatioSource = "manual"
+		}
+		existing.GroupMultiplier = *b.GroupMultiplier
+	} else if existing.GroupMultiplier <= 0 {
+		existing.GroupMultiplier = 1.0
+	}
 	if b.ModelAllowlist != nil {
 		existing.ModelAllowlist = nonNilStrings(*b.ModelAllowlist)
 	}
@@ -1595,7 +1605,7 @@ func (s *Server) UpdateUpstreamKey(ctx context.Context, request gen.UpdateUpstre
 		return nil, err
 	}
 	s.reloadRouting(ctx)
-	return gen.UpdateUpstreamKey200JSONResponse(s.toUpstreamKeyView(existing, now)), nil
+	return gen.UpdateUpstreamKey200JSONResponse(s.toUpstreamKeyView(s.lookupUpstreamForKey(ctx, existing), existing, now)), nil
 }
 
 func (s *Server) DeleteUpstreamKey(ctx context.Context, request gen.DeleteUpstreamKeyRequestObject) (gen.DeleteUpstreamKeyResponseObject, error) {
@@ -1623,7 +1633,7 @@ func (s *Server) ResetUpstreamKeyHealth(ctx context.Context, request gen.ResetUp
 	if s.health != nil {
 		s.health.ResetKey(key.ID)
 	}
-	return gen.ResetUpstreamKeyHealth200JSONResponse(s.toUpstreamKeyView(key, s.nowFn())), nil
+	return gen.ResetUpstreamKeyHealth200JSONResponse(s.toUpstreamKeyView(s.lookupUpstreamForKey(ctx, key), key, s.nowFn())), nil
 }
 
 func (s *Server) SyncUpstreamKeyRatio(ctx context.Context, request gen.SyncUpstreamKeyRatioRequestObject) (gen.SyncUpstreamKeyRatioResponseObject, error) {
@@ -1644,7 +1654,7 @@ func (s *Server) SyncUpstreamKeyRatio(ctx context.Context, request gen.SyncUpstr
 	if res.Status == upstreamsync.StatusSynced {
 		s.reloadRouting(ctx)
 	}
-	return gen.SyncUpstreamKeyRatio200JSONResponse(s.toSyncKeyRatioResponse(res, s.nowFn())), nil
+	return gen.SyncUpstreamKeyRatio200JSONResponse(s.toSyncKeyRatioResponse(ctx, res, s.nowFn())), nil
 }
 
 func (s *Server) BatchUpdateUpstreamKeys(ctx context.Context, request gen.BatchUpdateUpstreamKeysRequestObject) (gen.BatchUpdateUpstreamKeysResponseObject, error) {
@@ -1844,7 +1854,6 @@ func (s *Server) CreateRouteGroup(ctx context.Context, request gen.CreateRouteGr
 		MaxSwitches:           maxSwitches,
 		OutlierMaxEjectionPct: outlierMaxEjectionPct,
 		StickyEnabled:         derefBoolDefault(b.StickyEnabled, true),
-		GroupCostMultiplier:   defaultPositiveFloat(b.GroupCostMultiplier, 1.0),
 		ModelAllowlist:        nonNilStrings(derefStrings(b.ModelAllowlist)),
 		FallbackGroupIDs:      nonNilStrings(derefStrings(b.FallbackGroupIds)),
 		ModelFallbacks:        nonNilStringSliceMap(derefStringSliceMap(b.ModelFallbacks)),
@@ -1925,12 +1934,6 @@ func (s *Server) UpdateRouteGroup(ctx context.Context, request gen.UpdateRouteGr
 	existing.OutlierMaxEjectionPct = outlierMaxEjectionPct
 	if b.StickyEnabled != nil {
 		existing.StickyEnabled = *b.StickyEnabled
-	}
-	if existing.GroupCostMultiplier <= 0 {
-		existing.GroupCostMultiplier = 1.0
-	}
-	if b.GroupCostMultiplier != nil && *b.GroupCostMultiplier > 0 {
-		existing.GroupCostMultiplier = *b.GroupCostMultiplier
 	}
 	if b.ModelAllowlist != nil {
 		existing.ModelAllowlist = nonNilStrings(*b.ModelAllowlist)
@@ -2478,85 +2481,110 @@ func (s *Server) activeUpstream(keyID string) int {
 	return s.inflight.ActiveUpstream(keyID)
 }
 
+func (s *Server) lookupUpstreamForKey(ctx context.Context, k *domain.UpstreamKey) *domain.Upstream {
+	if k == nil || k.UpstreamID == "" {
+		return nil
+	}
+	if u, err := s.store.GetUpstream(ctx, k.UpstreamID); err == nil && u != nil {
+		return u
+	}
+	if s.routing != nil {
+		if u, _, _ := s.routing.FindUpstreamKey(k.ID); u != nil {
+			return u
+		}
+	}
+	return nil
+}
+
 func (s *Server) toUpstreamView(u *domain.Upstream, now time.Time) gen.UpstreamView {
 	keys := make([]gen.UpstreamKeyView, 0, len(u.Keys))
 	for i := range u.Keys {
-		keys = append(keys, s.toUpstreamKeyView(&u.Keys[i], now))
+		keys = append(keys, s.toUpstreamKeyView(u, &u.Keys[i], now))
 	}
 	uType := gen.UpstreamType(u.UpstreamType)
 	if uType == "" {
 		uType = gen.Auto
 	}
+	costMult := u.CostMultiplier
+	if costMult <= 0 {
+		costMult = 1.0
+	}
 	return gen.UpstreamView{
-		Id:                    u.ID,
-		Name:                  u.Name,
-		Protocol:              gen.Protocol(u.Protocol),
-		BaseUrl:               u.BaseURL,
-		ProxyUrl:              u.ProxyURL,
-		AuthHeader:            u.AuthHeader,
-		ExtraHeaders:          nonNilStringMap(u.ExtraHeaders),
-		DefaultCostMultiplier: u.DefaultCostMultiplier,
-		DefaultPriority:       u.DefaultPriority,
-		DefaultWeight:         u.DefaultWeight,
-		SupportedModels:       nonNilStrings(u.SupportedModels),
-		ModelAliases:          nonNilStringMap(u.ModelAliases),
-		ProbeModel:            u.ProbeModel,
-		ParamOverrides:        nonNilAnyMap(u.ParamOverrides),
-		ParamDeletes:          nonNilStrings(u.ParamDeletes),
-		HeaderOverrides:       nonNilStringMap(u.HeaderOverrides),
-		HeaderDeletes:         nonNilStrings(u.HeaderDeletes),
-		DisabledCapabilities:  toGenCapabilities(u.DisabledCapabilities),
-		UpstreamType:          uType,
-		MgmtUserId:            u.MgmtUserID,
-		HasMgmtToken:          u.MgmtTokenPlain != "" || u.MgmtTokenHint != "",
-		MgmtTokenHint:         u.MgmtTokenHint,
-		SyncConfig:            toUpstreamSyncConfigView(u.SyncConfig),
-		Enabled:               u.Enabled,
-		Keys:                  keys,
-		CreatedAt:             u.CreatedAt,
-		UpdatedAt:             u.UpdatedAt,
+		Id:                   u.ID,
+		Name:                 u.Name,
+		Protocol:             gen.Protocol(u.Protocol),
+		BaseUrl:              u.BaseURL,
+		ProxyUrl:             u.ProxyURL,
+		AuthHeader:           u.AuthHeader,
+		ExtraHeaders:         nonNilStringMap(u.ExtraHeaders),
+		CostMultiplier:       costMult,
+		DefaultPriority:      u.DefaultPriority,
+		DefaultWeight:        u.DefaultWeight,
+		SupportedModels:      nonNilStrings(u.SupportedModels),
+		ModelAliases:         nonNilStringMap(u.ModelAliases),
+		ProbeModel:           u.ProbeModel,
+		ParamOverrides:       nonNilAnyMap(u.ParamOverrides),
+		ParamDeletes:         nonNilStrings(u.ParamDeletes),
+		HeaderOverrides:      nonNilStringMap(u.HeaderOverrides),
+		HeaderDeletes:        nonNilStrings(u.HeaderDeletes),
+		DisabledCapabilities: toGenCapabilities(u.DisabledCapabilities),
+		UpstreamType:         uType,
+		MgmtUserId:           u.MgmtUserID,
+		HasMgmtToken:         u.MgmtTokenPlain != "" || u.MgmtTokenHint != "",
+		MgmtTokenHint:        u.MgmtTokenHint,
+		SyncConfig:           toUpstreamSyncConfigView(u.SyncConfig),
+		Enabled:              u.Enabled,
+		Keys:                 keys,
+		CreatedAt:            u.CreatedAt,
+		UpdatedAt:            u.UpdatedAt,
 	}
 }
 
-func (s *Server) toUpstreamKeyView(k *domain.UpstreamKey, now time.Time) gen.UpstreamKeyView {
+func (s *Server) toUpstreamKeyView(u *domain.Upstream, k *domain.UpstreamKey, now time.Time) gen.UpstreamKeyView {
 	hv := s.evalHealth(k.ID, "", k.MaxConcurrency, now)
 	estTTFT, estFail, _ := s.keySummary(k.ID)
 	active := s.activeUpstream(k.ID)
 	curRPM, curTPM := s.rateSnapshot("upstream_key", k.ID, k.RPMLimit, k.TPMLimit)
 	queuedWaiters := s.queuedCount(k.ID)
+	groupMult := k.GroupMultiplier
+	if groupMult <= 0 {
+		groupMult = 1.0
+	}
+	effMult := domain.EffectiveKeyCostMultiplier(u, k)
 	view := gen.UpstreamKeyView{
-		Id:                     k.ID,
-		UpstreamId:             k.UpstreamID,
-		Name:                   k.Name,
-		SecretHint:             k.SecretHint,
-		MaxConcurrency:         k.MaxConcurrency,
-		RpmLimit:               k.RPMLimit,
-		TpmLimit:               k.TPMLimit,
-		CurrentRpm:             &curRPM,
-		CurrentTpm:             &curTPM,
-		QueuedWaiters:          &queuedWaiters,
-		PriorityOverride:       k.PriorityOverride,
-		WeightOverride:         k.WeightOverride,
-		CostMultiplierOverride: k.CostMultiplierOverride,
-		ModelAllowlist:         nonNilStrings(k.ModelAllowlist),
-		ModelSyncExclusions:    nonNilStrings(k.ModelSyncExclusions),
-		DisabledCapabilities:   toGenCapabilities(k.DisabledCapabilities),
-		GroupIds:               nonNilStrings(k.GroupIDs),
-		UpstreamGroup:          k.UpstreamGroup,
-		ManagedSource:          k.ManagedSource,
-		RatioSource:            k.RatioSource,
-		RatioSyncedAt:          k.RatioSyncedAt,
-		Enabled:                k.Enabled,
-		HealthScore:            hv.Score,
-		Tier:                   gen.HealthTier(hv.Tier),
-		ActiveInflight:         active,
-		EffectiveLimit:         hv.EffectiveLimit,
-		CooldownRemainingSec:   hv.CooldownRemainingSec,
-		OutlierEjected:         hv.OutlierEjected,
-		BlockedModels:          nonNilStrings(hv.BlockedModels),
-		EstTtftMs:              estTTFT,
-		EstFailureRate:         estFail,
-		CreatedAt:              k.CreatedAt,
+		Id:                      k.ID,
+		UpstreamId:              k.UpstreamID,
+		Name:                    k.Name,
+		SecretHint:              k.SecretHint,
+		MaxConcurrency:          k.MaxConcurrency,
+		RpmLimit:                k.RPMLimit,
+		TpmLimit:                k.TPMLimit,
+		CurrentRpm:              &curRPM,
+		CurrentTpm:              &curTPM,
+		QueuedWaiters:           &queuedWaiters,
+		PriorityOverride:        k.PriorityOverride,
+		WeightOverride:          k.WeightOverride,
+		GroupMultiplier:         groupMult,
+		EffectiveCostMultiplier: effMult,
+		ModelAllowlist:          nonNilStrings(k.ModelAllowlist),
+		ModelSyncExclusions:     nonNilStrings(k.ModelSyncExclusions),
+		DisabledCapabilities:    toGenCapabilities(k.DisabledCapabilities),
+		GroupIds:                nonNilStrings(k.GroupIDs),
+		UpstreamGroup:           k.UpstreamGroup,
+		ManagedSource:           k.ManagedSource,
+		RatioSource:             k.RatioSource,
+		RatioSyncedAt:           k.RatioSyncedAt,
+		Enabled:                 k.Enabled,
+		HealthScore:             hv.Score,
+		Tier:                    gen.HealthTier(hv.Tier),
+		ActiveInflight:          active,
+		EffectiveLimit:          hv.EffectiveLimit,
+		CooldownRemainingSec:    hv.CooldownRemainingSec,
+		OutlierEjected:          hv.OutlierEjected,
+		BlockedModels:           nonNilStrings(hv.BlockedModels),
+		EstTtftMs:               estTTFT,
+		EstFailureRate:          estFail,
+		CreatedAt:               k.CreatedAt,
 	}
 	if k.ManagedTokenID > 0 {
 		id := int(k.ManagedTokenID)
@@ -2565,7 +2593,7 @@ func (s *Server) toUpstreamKeyView(k *domain.UpstreamKey, now time.Time) gen.Ups
 	return view
 }
 
-func (s *Server) toSyncKeyRatioResponse(r *upstreamsync.KeyRatioSyncResult, now time.Time) gen.SyncKeyRatioResponse {
+func (s *Server) toSyncKeyRatioResponse(ctx context.Context, r *upstreamsync.KeyRatioSyncResult, now time.Time) gen.SyncKeyRatioResponse {
 	out := gen.SyncKeyRatioResponse{
 		KeyId:      r.KeyID,
 		Status:     gen.SyncKeyRatioResponseStatus(r.Status),
@@ -2594,7 +2622,7 @@ func (s *Server) toSyncKeyRatioResponse(r *upstreamsync.KeyRatioSyncResult, now 
 		out.CandidateGroups = &cands
 	}
 	if r.UpdatedKey != nil {
-		kv := s.toUpstreamKeyView(r.UpdatedKey, now)
+		kv := s.toUpstreamKeyView(s.lookupUpstreamForKey(ctx, r.UpdatedKey), r.UpdatedKey, now)
 		out.Key = &kv
 	}
 	return out
@@ -2714,29 +2742,23 @@ func (s *Server) toRouteGroupView(g *domain.RouteGroup, upstreams []domain.Upstr
 		ho := nonNilStringMap(b.HeaderOverrides)
 		hd := nonNilStrings(b.HeaderDeletes)
 		bindings = append(bindings, gen.GroupUpstreamBindingInput{
-			UpstreamId:             b.UpstreamID,
-			PriorityOverride:       b.PriorityOverride,
-			WeightOverride:         b.WeightOverride,
-			CostMultiplierOverride: b.CostMultiplierOverride,
-			ModelRewrites:          &rw,
-			ParamOverrides:         &po,
-			ParamDeletes:           &pd,
-			HeaderOverrides:        &ho,
-			HeaderDeletes:          &hd,
+			UpstreamId:       b.UpstreamID,
+			PriorityOverride: b.PriorityOverride,
+			WeightOverride:   b.WeightOverride,
+			ModelRewrites:    &rw,
+			ParamOverrides:   &po,
+			ParamDeletes:     &pd,
+			HeaderOverrides:  &ho,
+			HeaderDeletes:    &hd,
 		})
 	}
 	keyBindings := make([]gen.GroupKeyBindingInput, 0, len(g.KeyBindings))
 	for _, kb := range g.KeyBindings {
 		keyBindings = append(keyBindings, gen.GroupKeyBindingInput{
-			UpstreamKeyId:          kb.UpstreamKeyID,
-			PriorityOverride:       kb.PriorityOverride,
-			WeightOverride:         kb.WeightOverride,
-			CostMultiplierOverride: kb.CostMultiplierOverride,
+			UpstreamKeyId:    kb.UpstreamKeyID,
+			PriorityOverride: kb.PriorityOverride,
+			WeightOverride:   kb.WeightOverride,
 		})
-	}
-	groupMult := g.GroupCostMultiplier
-	if groupMult <= 0 {
-		groupMult = 1.0
 	}
 	qPolicy := gen.QueuePolicy(g.QueuePolicy)
 	if !qPolicy.Valid() {
@@ -2754,7 +2776,6 @@ func (s *Server) toRouteGroupView(g *domain.RouteGroup, upstreams []domain.Upstr
 		MaxSwitches:           g.MaxSwitches,
 		OutlierMaxEjectionPct: g.OutlierMaxEjectionPct,
 		StickyEnabled:         g.StickyEnabled,
-		GroupCostMultiplier:   groupMult,
 		ModelAllowlist:        nonNilStrings(g.ModelAllowlist),
 		FallbackGroupIds:      nonNilStrings(g.FallbackGroupIDs),
 		ModelFallbacks:        nonNilStringSliceMap(g.ModelFallbacks),
@@ -2781,16 +2802,15 @@ func fromBindingInputs(groupID string, inputs *[]gen.GroupUpstreamBindingInput) 
 			continue
 		}
 		out = append(out, domain.GroupUpstreamBinding{
-			GroupID:                groupID,
-			UpstreamID:             strings.TrimSpace(in.UpstreamId),
-			PriorityOverride:       in.PriorityOverride,
-			WeightOverride:         in.WeightOverride,
-			CostMultiplierOverride: in.CostMultiplierOverride,
-			ModelRewrites:          nonNilStringMap(derefMap(in.ModelRewrites)),
-			ParamOverrides:         nonNilAnyMap(derefAnyMap(in.ParamOverrides)),
-			ParamDeletes:           nonNilStrings(derefStrings(in.ParamDeletes)),
-			HeaderOverrides:        nonNilStringMap(derefMap(in.HeaderOverrides)),
-			HeaderDeletes:          nonNilStrings(derefStrings(in.HeaderDeletes)),
+			GroupID:          groupID,
+			UpstreamID:       strings.TrimSpace(in.UpstreamId),
+			PriorityOverride: in.PriorityOverride,
+			WeightOverride:   in.WeightOverride,
+			ModelRewrites:    nonNilStringMap(derefMap(in.ModelRewrites)),
+			ParamOverrides:   nonNilAnyMap(derefAnyMap(in.ParamOverrides)),
+			ParamDeletes:     nonNilStrings(derefStrings(in.ParamDeletes)),
+			HeaderOverrides:  nonNilStringMap(derefMap(in.HeaderOverrides)),
+			HeaderDeletes:    nonNilStrings(derefStrings(in.HeaderDeletes)),
 		})
 	}
 	return out
@@ -2809,11 +2829,10 @@ func fromKeyBindingInputs(groupID string, inputs *[]gen.GroupKeyBindingInput) []
 		}
 		seen[kid] = true
 		out = append(out, domain.GroupKeyBinding{
-			GroupID:                groupID,
-			UpstreamKeyID:          kid,
-			PriorityOverride:       in.PriorityOverride,
-			WeightOverride:         in.WeightOverride,
-			CostMultiplierOverride: in.CostMultiplierOverride,
+			GroupID:          groupID,
+			UpstreamKeyID:    kid,
+			PriorityOverride: in.PriorityOverride,
+			WeightOverride:   in.WeightOverride,
 		})
 	}
 	return out

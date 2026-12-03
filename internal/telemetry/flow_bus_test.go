@@ -139,15 +139,15 @@ func TestFlowBusSnapshotTopologyStaticAndLiveFusion(t *testing.T) {
 		},
 		upstreams: []*domain.Upstream{
 			{
-				ID:                    "up-1",
-				Name:                  "Anthropic Primary",
-				Protocol:              domain.ProtocolAnthropic,
-				DefaultCostMultiplier: 1.0,
-				DefaultWeight:         100,
-				Enabled:               true,
+				ID:             "up-1",
+				Name:           "Anthropic Primary",
+				Protocol:       domain.ProtocolAnthropic,
+				CostMultiplier: 0.5,
+				DefaultWeight:  100,
+				Enabled:        true,
 				Keys: []domain.UpstreamKey{
-					{ID: "k-a", UpstreamID: "up-1", Name: "Key A", MaxConcurrency: 5, Enabled: true},
-					{ID: "k-b", UpstreamID: "up-1", Name: "Key B", MaxConcurrency: 5, Enabled: true},
+					{ID: "k-a", UpstreamID: "up-1", Name: "Key A", GroupMultiplier: 1.5, MaxConcurrency: 5, Enabled: true},
+					{ID: "k-b", UpstreamID: "up-1", Name: "Key B", GroupMultiplier: 1.0, MaxConcurrency: 5, Enabled: true},
 					{ID: "k-off", UpstreamID: "up-1", Name: "Key Disabled", MaxConcurrency: 5, Enabled: false},
 				},
 			},

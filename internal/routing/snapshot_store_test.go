@@ -22,15 +22,15 @@ func TestManager_ReloadFromSQLiteStore(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	up, err := st.CreateUpstream(ctx, &domain.Upstream{
-		Name:                  "Anthropic Native",
-		Protocol:              domain.ProtocolAnthropic,
-		BaseURL:               "https://api.anthropic.com",
-		DefaultCostMultiplier: 0.9,
-		DefaultPriority:       100,
-		DefaultWeight:         100,
-		SupportedModels:       []string{"claude-sonnet-4-20250514", "claude-opus-4-20250514"},
-		ModelAliases:          map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"},
-		Enabled:               true,
+		Name:            "Anthropic Native",
+		Protocol:        domain.ProtocolAnthropic,
+		BaseURL:         "https://api.anthropic.com",
+		CostMultiplier:  0.5,
+		DefaultPriority: 100,
+		DefaultWeight:   100,
+		SupportedModels: []string{"claude-sonnet-4-20250514", "claude-opus-4-20250514"},
+		ModelAliases:    map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"},
+		Enabled:         true,
 	})
 	if err != nil {
 		t.Fatalf("CreateUpstream: %v", err)
@@ -97,28 +97,26 @@ func TestManager_ReloadFromSQLiteStore(t *testing.T) {
 	}
 
 	// Verify key-level group isolation, preserved key_bindings across UpdateRouteGroup(KeyBindingsSet=false),
-	// GroupCostMultiplier, and CountEffectiveGroupKeys end-to-end with SQLite.
+	// two-factor CostMultiplier (Upstream.CostMultiplier * Key.GroupMultiplier), and CountEffectiveGroupKeys end-to-end with SQLite.
 	vipGrp, err := st.CreateRouteGroup(ctx, &domain.RouteGroup{
-		Slug:                "svip",
-		Name:                "SVIP",
-		RoutingStrategy:     domain.StrategyAutoCost,
-		AllowCrossProtocol:  true,
-		GroupCostMultiplier: 1.2,
-		ModelAllowlist:      []string{"claude-opus-*"},
-		Enabled:             true,
+		Slug:               "svip",
+		Name:               "SVIP",
+		RoutingStrategy:    domain.StrategyAutoCost,
+		AllowCrossProtocol: true,
+		ModelAllowlist:     []string{"claude-opus-*"},
+		Enabled:            true,
 	})
 	if err != nil {
 		t.Fatalf("CreateRouteGroup(svip): %v", err)
 	}
 
-	svipRatio := 0.5
 	ukSVIP, err := st.CreateUpstreamKey(ctx, &domain.UpstreamKey{
-		UpstreamID:             up.ID,
-		Name:                   "Key SVIP",
-		SecretPlain:            "sk-ant-svip-secret-5678",
-		CostMultiplierOverride: &svipRatio,
-		GroupIDs:               []string{vipGrp.ID},
-		Enabled:                true,
+		UpstreamID:      up.ID,
+		Name:            "Key SVIP",
+		SecretPlain:     "sk-ant-svip-secret-5678",
+		GroupMultiplier: 1.7,
+		GroupIDs:        []string{vipGrp.ID},
+		Enabled:         true,
 	})
 	if err != nil {
 		t.Fatalf("CreateUpstreamKey(svip): %v", err)
@@ -153,9 +151,9 @@ func TestManager_ReloadFromSQLiteStore(t *testing.T) {
 	if len(svipCands) != 1 || svipCands[0].Key.ID != ukSVIP.ID {
 		t.Fatalf("svip candidates = %+v, want [ukSVIP]", svipCands)
 	}
-	// CostMultiplier = 0.5 * 1.2 = 0.6
-	if svipCands[0].CostMultiplier < 0.599 || svipCands[0].CostMultiplier > 0.601 {
-		t.Fatalf("svip CostMultiplier = %v, want 0.6", svipCands[0].CostMultiplier)
+	// CostMultiplier = 0.5 * 1.7 = 0.85
+	if svipCands[0].CostMultiplier < 0.849 || svipCands[0].CostMultiplier > 0.851 {
+		t.Fatalf("svip CostMultiplier = %v, want 0.85", svipCands[0].CostMultiplier)
 	}
 
 	// Verify Phase D store -> routing snapshot integration: ErrorRules, FallbackGroupChain, ModelFallbacks, ContextFallbacks, and Candidate overrides.

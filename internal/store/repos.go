@@ -43,7 +43,6 @@ type routeGroupRow struct {
 	MaxSwitches           int       `bun:"max_switches,notnull"`
 	OutlierMaxEjectionPct int       `bun:"outlier_max_ejection_pct,notnull"`
 	StickyEnabled         bool      `bun:"sticky_enabled,notnull"`
-	GroupCostMultiplier   float64   `bun:"group_cost_multiplier,notnull,default:1.0"`
 	ModelAllowlistJSON    string    `bun:"model_allowlist_json,notnull,default:'[]'"`
 	FallbackGroupIDsJSON  string    `bun:"fallback_group_ids_json,notnull"`
 	ModelFallbacksJSON    string    `bun:"model_fallbacks_json,notnull"`
@@ -60,26 +59,24 @@ type routeGroupRow struct {
 type groupUpstreamRow struct {
 	bun.BaseModel `bun:"table:group_upstreams,alias:gu"`
 
-	GroupID                string   `bun:"group_id,pk"`
-	UpstreamID             string   `bun:"upstream_id,pk"`
-	PriorityOverride       *int     `bun:"priority_override"`
-	WeightOverride         *int     `bun:"weight_override"`
-	CostMultiplierOverride *float64 `bun:"cost_multiplier_override"`
-	ModelRewritesJSON      string   `bun:"model_rewrites_json,notnull"`
-	ParamOverridesJSON     string   `bun:"param_overrides_json,notnull"`
-	ParamDeletesJSON       string   `bun:"param_deletes_json,notnull"`
-	HeaderOverridesJSON    string   `bun:"header_overrides_json,notnull"`
-	HeaderDeletesJSON      string   `bun:"header_deletes_json,notnull"`
+	GroupID             string `bun:"group_id,pk"`
+	UpstreamID          string `bun:"upstream_id,pk"`
+	PriorityOverride    *int   `bun:"priority_override"`
+	WeightOverride      *int   `bun:"weight_override"`
+	ModelRewritesJSON   string `bun:"model_rewrites_json,notnull"`
+	ParamOverridesJSON  string `bun:"param_overrides_json,notnull"`
+	ParamDeletesJSON    string `bun:"param_deletes_json,notnull"`
+	HeaderOverridesJSON string `bun:"header_overrides_json,notnull"`
+	HeaderDeletesJSON   string `bun:"header_deletes_json,notnull"`
 }
 
 type groupKeyRow struct {
 	bun.BaseModel `bun:"table:group_keys,alias:gk"`
 
-	GroupID                string   `bun:"group_id,pk"`
-	UpstreamKeyID          string   `bun:"upstream_key_id,pk"`
-	PriorityOverride       *int     `bun:"priority_override"`
-	WeightOverride         *int     `bun:"weight_override"`
-	CostMultiplierOverride *float64 `bun:"cost_multiplier_override"`
+	GroupID          string `bun:"group_id,pk"`
+	UpstreamKeyID    string `bun:"upstream_key_id,pk"`
+	PriorityOverride *int   `bun:"priority_override"`
+	WeightOverride   *int   `bun:"weight_override"`
 }
 
 type upstreamRow struct {
@@ -92,7 +89,7 @@ type upstreamRow struct {
 	ProxyURL                 string    `bun:"proxy_url,notnull"`
 	ExtraHeadersJSON         string    `bun:"extra_headers_json,notnull"`
 	AuthHeader               string    `bun:"auth_header,notnull"`
-	DefaultCostMultiplier    float64   `bun:"default_cost_multiplier,notnull"`
+	CostMultiplier           float64   `bun:"cost_multiplier,notnull,default:1.0"`
 	DefaultPriority          int       `bun:"default_priority,notnull"`
 	DefaultWeight            int       `bun:"default_weight,notnull"`
 	SupportedModelsJSON      string    `bun:"supported_models_json,notnull"`
@@ -126,7 +123,7 @@ type upstreamKeyRow struct {
 	TPMLimit                 int        `bun:"tpm_limit,notnull"`
 	PriorityOverride         *int       `bun:"priority_override"`
 	WeightOverride           *int       `bun:"weight_override"`
-	CostMultiplierOverride   *float64   `bun:"cost_multiplier_override"`
+	GroupMultiplier          float64    `bun:"group_multiplier,notnull,default:1.0"`
 	ModelAllowlistJSON       string     `bun:"model_allowlist_json,notnull"`
 	ModelSyncExclusionsJSON  string     `bun:"model_sync_exclusions_json,notnull,default:'[]'"`
 	DisabledCapabilitiesJSON string     `bun:"disabled_capabilities_json,notnull"`
@@ -543,16 +540,15 @@ func insertGroupBindingsTx(ctx context.Context, tx bun.Tx, groupID string, bindi
 		}
 		seen[uid] = struct{}{}
 		rows = append(rows, groupUpstreamRow{
-			GroupID:                groupID,
-			UpstreamID:             uid,
-			PriorityOverride:       cloneIntPtr(b.PriorityOverride),
-			WeightOverride:         cloneIntPtr(b.WeightOverride),
-			CostMultiplierOverride: cloneFloat64Ptr(b.CostMultiplierOverride),
-			ModelRewritesJSON:      marshalJSONMap(b.ModelRewrites),
-			ParamOverridesJSON:     marshalJSONAnyMap(b.ParamOverrides),
-			ParamDeletesJSON:       marshalJSONSlice(normalizeOrderedStrings(b.ParamDeletes)),
-			HeaderOverridesJSON:    marshalJSONMap(b.HeaderOverrides),
-			HeaderDeletesJSON:      marshalJSONSlice(normalizeOrderedStrings(b.HeaderDeletes)),
+			GroupID:             groupID,
+			UpstreamID:          uid,
+			PriorityOverride:    cloneIntPtr(b.PriorityOverride),
+			WeightOverride:      cloneIntPtr(b.WeightOverride),
+			ModelRewritesJSON:   marshalJSONMap(b.ModelRewrites),
+			ParamOverridesJSON:  marshalJSONAnyMap(b.ParamOverrides),
+			ParamDeletesJSON:    marshalJSONSlice(normalizeOrderedStrings(b.ParamDeletes)),
+			HeaderOverridesJSON: marshalJSONMap(b.HeaderOverrides),
+			HeaderDeletesJSON:   marshalJSONSlice(normalizeOrderedStrings(b.HeaderDeletes)),
 		})
 	}
 	if len(rows) == 0 {
@@ -580,11 +576,10 @@ func insertGroupKeyBindingsTx(ctx context.Context, tx bun.Tx, groupID string, bi
 		}
 		seen[kid] = struct{}{}
 		rows = append(rows, groupKeyRow{
-			GroupID:                groupID,
-			UpstreamKeyID:          kid,
-			PriorityOverride:       cloneIntPtr(kb.PriorityOverride),
-			WeightOverride:         cloneIntPtr(kb.WeightOverride),
-			CostMultiplierOverride: cloneFloat64Ptr(kb.CostMultiplierOverride),
+			GroupID:          groupID,
+			UpstreamKeyID:    kid,
+			PriorityOverride: cloneIntPtr(kb.PriorityOverride),
+			WeightOverride:   cloneIntPtr(kb.WeightOverride),
 		})
 	}
 	if len(rows) == 0 {
@@ -899,6 +894,10 @@ func (s *Store) CreateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 	if id == "" {
 		id = NewID("uk")
 	}
+	groupMult := k.GroupMultiplier
+	if groupMult <= 0 {
+		groupMult = 1.0
+	}
 	row := upstreamKeyRow{
 		ID:                       id,
 		UpstreamID:               upstreamID,
@@ -910,7 +909,7 @@ func (s *Store) CreateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 		TPMLimit:                 clampNonNegative(k.TPMLimit),
 		PriorityOverride:         cloneIntPtr(k.PriorityOverride),
 		WeightOverride:           cloneIntPtr(k.WeightOverride),
-		CostMultiplierOverride:   cloneFloat64Ptr(k.CostMultiplierOverride),
+		GroupMultiplier:          groupMult,
 		ModelAllowlistJSON:       marshalJSONSlice(k.ModelAllowlist),
 		ModelSyncExclusionsJSON:  marshalJSONSlice(k.ModelSyncExclusions),
 		DisabledCapabilitiesJSON: marshalCapabilities(k.DisabledCapabilities),
@@ -952,6 +951,10 @@ func (s *Store) UpdateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 	}
 
 	now := time.Now().UTC()
+	groupMult := k.GroupMultiplier
+	if groupMult <= 0 {
+		groupMult = 1.0
+	}
 	row := upstreamKeyRow{
 		ID:                       strings.TrimSpace(k.ID),
 		Name:                     name,
@@ -960,7 +963,7 @@ func (s *Store) UpdateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 		TPMLimit:                 clampNonNegative(k.TPMLimit),
 		PriorityOverride:         cloneIntPtr(k.PriorityOverride),
 		WeightOverride:           cloneIntPtr(k.WeightOverride),
-		CostMultiplierOverride:   cloneFloat64Ptr(k.CostMultiplierOverride),
+		GroupMultiplier:          groupMult,
 		ModelAllowlistJSON:       marshalJSONSlice(k.ModelAllowlist),
 		ModelSyncExclusionsJSON:  marshalJSONSlice(k.ModelSyncExclusions),
 		DisabledCapabilitiesJSON: marshalCapabilities(k.DisabledCapabilities),
@@ -1049,9 +1052,12 @@ func (s *Store) UpdateUpstreamKeyRatio(ctx context.Context, keyID string, multip
 	}
 	now := time.Now().UTC()
 
+	if multiplier <= 0 {
+		multiplier = 1.0
+	}
 	q := s.db.NewUpdate().
 		Model((*upstreamKeyRow)(nil)).
-		Set("cost_multiplier_override = ?", multiplier).
+		Set("group_multiplier = ?", multiplier).
 		Set("ratio_source = ?", strings.TrimSpace(ratioSource)).
 		Set("ratio_synced_at = ?", syncedAt).
 		Set("updated_at = ?", now).
@@ -1990,10 +1996,6 @@ func routeGroupRowFromDomain(g domain.RouteGroup, id, slug, name string, isCreat
 	if outlierPct > 50 {
 		outlierPct = 50
 	}
-	groupCostMult := g.GroupCostMultiplier
-	if groupCostMult <= 0 {
-		groupCostMult = 1.0
-	}
 	rawQueuePolicy := strings.TrimSpace(string(g.QueuePolicy))
 	queuePolicy := normalizeQueuePolicy(g.QueuePolicy)
 	queueMaxSize := g.QueueMaxSize
@@ -2026,7 +2028,6 @@ func routeGroupRowFromDomain(g domain.RouteGroup, id, slug, name string, isCreat
 		MaxSwitches:           maxSwitches,
 		OutlierMaxEjectionPct: outlierPct,
 		StickyEnabled:         g.StickyEnabled,
-		GroupCostMultiplier:   groupCostMult,
 		ModelAllowlistJSON:    marshalJSONSlice(g.ModelAllowlist),
 		FallbackGroupIDsJSON:  marshalJSONSlice(normalizeOrderedStrings(g.FallbackGroupIDs)),
 		ModelFallbacksJSON:    marshalJSONStringSliceMap(g.ModelFallbacks),
@@ -2048,10 +2049,6 @@ func (r routeGroupRow) toDomain(bindings []domain.GroupUpstreamBinding, keyBindi
 	if keyBindings == nil {
 		keyBindings = []domain.GroupKeyBinding{}
 	}
-	groupCostMult := r.GroupCostMultiplier
-	if groupCostMult <= 0 {
-		groupCostMult = 1.0
-	}
 	return domain.RouteGroup{
 		ID:                    r.ID,
 		Slug:                  r.Slug,
@@ -2064,7 +2061,6 @@ func (r routeGroupRow) toDomain(bindings []domain.GroupUpstreamBinding, keyBindi
 		MaxSwitches:           r.MaxSwitches,
 		OutlierMaxEjectionPct: r.OutlierMaxEjectionPct,
 		StickyEnabled:         r.StickyEnabled,
-		GroupCostMultiplier:   groupCostMult,
 		ModelAllowlist:        unmarshalJSONSlice(r.ModelAllowlistJSON),
 		FallbackGroupIDs:      unmarshalJSONSlice(r.FallbackGroupIDsJSON),
 		ModelFallbacks:        unmarshalJSONStringSliceMap(r.ModelFallbacksJSON),
@@ -2083,31 +2079,29 @@ func (r routeGroupRow) toDomain(bindings []domain.GroupUpstreamBinding, keyBindi
 
 func (r groupUpstreamRow) toDomain() domain.GroupUpstreamBinding {
 	return domain.GroupUpstreamBinding{
-		GroupID:                r.GroupID,
-		UpstreamID:             r.UpstreamID,
-		PriorityOverride:       cloneIntPtr(r.PriorityOverride),
-		WeightOverride:         cloneIntPtr(r.WeightOverride),
-		CostMultiplierOverride: cloneFloat64Ptr(r.CostMultiplierOverride),
-		ModelRewrites:          unmarshalJSONMap(r.ModelRewritesJSON),
-		ParamOverrides:         unmarshalJSONAnyMap(r.ParamOverridesJSON),
-		ParamDeletes:           unmarshalJSONSlice(r.ParamDeletesJSON),
-		HeaderOverrides:        unmarshalJSONMap(r.HeaderOverridesJSON),
-		HeaderDeletes:          unmarshalJSONSlice(r.HeaderDeletesJSON),
+		GroupID:          r.GroupID,
+		UpstreamID:       r.UpstreamID,
+		PriorityOverride: cloneIntPtr(r.PriorityOverride),
+		WeightOverride:   cloneIntPtr(r.WeightOverride),
+		ModelRewrites:    unmarshalJSONMap(r.ModelRewritesJSON),
+		ParamOverrides:   unmarshalJSONAnyMap(r.ParamOverridesJSON),
+		ParamDeletes:     unmarshalJSONSlice(r.ParamDeletesJSON),
+		HeaderOverrides:  unmarshalJSONMap(r.HeaderOverridesJSON),
+		HeaderDeletes:    unmarshalJSONSlice(r.HeaderDeletesJSON),
 	}
 }
 
 func (r groupKeyRow) toDomain() domain.GroupKeyBinding {
 	return domain.GroupKeyBinding{
-		GroupID:                r.GroupID,
-		UpstreamKeyID:          r.UpstreamKeyID,
-		PriorityOverride:       cloneIntPtr(r.PriorityOverride),
-		WeightOverride:         cloneIntPtr(r.WeightOverride),
-		CostMultiplierOverride: cloneFloat64Ptr(r.CostMultiplierOverride),
+		GroupID:          r.GroupID,
+		UpstreamKeyID:    r.UpstreamKeyID,
+		PriorityOverride: cloneIntPtr(r.PriorityOverride),
+		WeightOverride:   cloneIntPtr(r.WeightOverride),
 	}
 }
 
 func upstreamRowFromDomain(c *Cipher, u domain.Upstream, id, name, baseURL string, isCreate bool, createdAt, updatedAt time.Time) (upstreamRow, error) {
-	costMult := u.DefaultCostMultiplier
+	costMult := u.CostMultiplier
 	if costMult <= 0 {
 		costMult = 1.0
 	}
@@ -2140,7 +2134,7 @@ func upstreamRowFromDomain(c *Cipher, u domain.Upstream, id, name, baseURL strin
 		ProxyURL:                 strings.TrimSpace(u.ProxyURL),
 		ExtraHeadersJSON:         marshalJSONMap(u.ExtraHeaders),
 		AuthHeader:               strings.TrimSpace(u.AuthHeader),
-		DefaultCostMultiplier:    costMult,
+		CostMultiplier:           costMult,
 		DefaultPriority:          u.DefaultPriority,
 		DefaultWeight:            weight,
 		SupportedModelsJSON:      marshalJSONSlice(u.SupportedModels),
@@ -2179,35 +2173,39 @@ func (r upstreamRow) toDomain(c *Cipher, keys []domain.UpstreamKey) (domain.Upst
 			return domain.Upstream{}, err
 		}
 	}
+	costMult := r.CostMultiplier
+	if costMult <= 0 {
+		costMult = 1.0
+	}
 
 	return domain.Upstream{
-		ID:                    r.ID,
-		Name:                  r.Name,
-		Protocol:              domain.Protocol(r.Protocol),
-		BaseURL:               r.BaseURL,
-		ProxyURL:              r.ProxyURL,
-		AuthHeader:            r.AuthHeader,
-		ExtraHeaders:          unmarshalJSONMap(r.ExtraHeadersJSON),
-		DefaultCostMultiplier: r.DefaultCostMultiplier,
-		DefaultPriority:       r.DefaultPriority,
-		DefaultWeight:         r.DefaultWeight,
-		SupportedModels:       unmarshalJSONSlice(r.SupportedModelsJSON),
-		ModelAliases:          unmarshalJSONMap(r.ModelAliasesJSON),
-		ProbeModel:            r.ProbeModel,
-		ParamOverrides:        unmarshalJSONAnyMap(r.ParamOverridesJSON),
-		ParamDeletes:          unmarshalJSONSlice(r.ParamDeletesJSON),
-		HeaderOverrides:       unmarshalJSONMap(r.HeaderOverridesJSON),
-		HeaderDeletes:         unmarshalJSONSlice(r.HeaderDeletesJSON),
-		DisabledCapabilities:  unmarshalCapabilities(r.DisabledCapabilitiesJSON),
-		UpstreamType:          upType,
-		MgmtUserID:            r.MgmtUserID,
-		MgmtTokenPlain:        mgmtPlain,
-		MgmtTokenHint:         r.MgmtTokenHint,
-		SyncConfig:            unmarshalSyncConfig(r.SyncConfigJSON),
-		Enabled:               r.Enabled,
-		Keys:                  keys,
-		CreatedAt:             r.CreatedAt.UTC(),
-		UpdatedAt:             r.UpdatedAt.UTC(),
+		ID:                   r.ID,
+		Name:                 r.Name,
+		Protocol:             domain.Protocol(r.Protocol),
+		BaseURL:              r.BaseURL,
+		ProxyURL:             r.ProxyURL,
+		AuthHeader:           r.AuthHeader,
+		ExtraHeaders:         unmarshalJSONMap(r.ExtraHeadersJSON),
+		CostMultiplier:       costMult,
+		DefaultPriority:      r.DefaultPriority,
+		DefaultWeight:        r.DefaultWeight,
+		SupportedModels:      unmarshalJSONSlice(r.SupportedModelsJSON),
+		ModelAliases:         unmarshalJSONMap(r.ModelAliasesJSON),
+		ProbeModel:           r.ProbeModel,
+		ParamOverrides:       unmarshalJSONAnyMap(r.ParamOverridesJSON),
+		ParamDeletes:         unmarshalJSONSlice(r.ParamDeletesJSON),
+		HeaderOverrides:      unmarshalJSONMap(r.HeaderOverridesJSON),
+		HeaderDeletes:        unmarshalJSONSlice(r.HeaderDeletesJSON),
+		DisabledCapabilities: unmarshalCapabilities(r.DisabledCapabilitiesJSON),
+		UpstreamType:         upType,
+		MgmtUserID:           r.MgmtUserID,
+		MgmtTokenPlain:       mgmtPlain,
+		MgmtTokenHint:        r.MgmtTokenHint,
+		SyncConfig:           unmarshalSyncConfig(r.SyncConfigJSON),
+		Enabled:              r.Enabled,
+		Keys:                 keys,
+		CreatedAt:            r.CreatedAt.UTC(),
+		UpdatedAt:            r.UpdatedAt.UTC(),
 	}, nil
 }
 
@@ -2216,30 +2214,34 @@ func (r upstreamKeyRow) toDomain(c *Cipher, groupIDs []string) (domain.UpstreamK
 	if err != nil {
 		return domain.UpstreamKey{}, err
 	}
+	groupMult := r.GroupMultiplier
+	if groupMult <= 0 {
+		groupMult = 1.0
+	}
 	return domain.UpstreamKey{
-		ID:                     r.ID,
-		UpstreamID:             r.UpstreamID,
-		Name:                   r.Name,
-		SecretPlain:            plain,
-		SecretHint:             r.SecretHint,
-		MaxConcurrency:         r.MaxConcurrency,
-		RPMLimit:               r.RPMLimit,
-		TPMLimit:               r.TPMLimit,
-		PriorityOverride:       cloneIntPtr(r.PriorityOverride),
-		WeightOverride:         cloneIntPtr(r.WeightOverride),
-		CostMultiplierOverride: cloneFloat64Ptr(r.CostMultiplierOverride),
-		ModelAllowlist:         unmarshalJSONSlice(r.ModelAllowlistJSON),
-		ModelSyncExclusions:    unmarshalJSONSlice(r.ModelSyncExclusionsJSON),
-		DisabledCapabilities:   unmarshalCapabilities(r.DisabledCapabilitiesJSON),
-		GroupIDs:               normalizeGroupIDs(groupIDs),
-		UpstreamGroup:          r.UpstreamGroup,
-		ManagedSource:          r.ManagedSource,
-		ManagedTokenID:         r.ManagedTokenID,
-		RatioSource:            r.RatioSource,
-		RatioSyncedAt:          cloneTimePtr(r.RatioSyncedAt),
-		Enabled:                r.Enabled,
-		CreatedAt:              r.CreatedAt.UTC(),
-		UpdatedAt:              r.UpdatedAt.UTC(),
+		ID:                   r.ID,
+		UpstreamID:           r.UpstreamID,
+		Name:                 r.Name,
+		SecretPlain:          plain,
+		SecretHint:           r.SecretHint,
+		MaxConcurrency:       r.MaxConcurrency,
+		RPMLimit:             r.RPMLimit,
+		TPMLimit:             r.TPMLimit,
+		PriorityOverride:     cloneIntPtr(r.PriorityOverride),
+		WeightOverride:       cloneIntPtr(r.WeightOverride),
+		GroupMultiplier:      groupMult,
+		ModelAllowlist:       unmarshalJSONSlice(r.ModelAllowlistJSON),
+		ModelSyncExclusions:  unmarshalJSONSlice(r.ModelSyncExclusionsJSON),
+		DisabledCapabilities: unmarshalCapabilities(r.DisabledCapabilitiesJSON),
+		GroupIDs:             normalizeGroupIDs(groupIDs),
+		UpstreamGroup:        r.UpstreamGroup,
+		ManagedSource:        r.ManagedSource,
+		ManagedTokenID:       r.ManagedTokenID,
+		RatioSource:          r.RatioSource,
+		RatioSyncedAt:        cloneTimePtr(r.RatioSyncedAt),
+		Enabled:              r.Enabled,
+		CreatedAt:            r.CreatedAt.UTC(),
+		UpdatedAt:            r.UpdatedAt.UTC(),
 	}, nil
 }
 

@@ -5,7 +5,6 @@ import {
   Alert,
   Button,
   Card,
-  Checkbox,
   Chip,
   Description,
   Drawer,
@@ -41,11 +40,13 @@ import {
 import {
   formatCompactNumber,
   formatDateTime,
+  formatGroupDisplayLabel,
 } from "../lib/format";
 import { useUnsavedGuard } from "../lib/useUnsavedGuard";
 import { DataTable } from "../components/common/DataTable";
 import { ConfirmDeleteDialog } from "../components/common/ConfirmDeleteDialog";
 import { UnsavedChangesBar } from "../components/common/UnsavedChangesBar";
+import { GroupMultiSelectField } from "../components/domain/GroupMultiSelectField";
 import { ModelPickerField } from "../components/domain/ModelPickerField";
 
 interface ClientKeyFormState {
@@ -687,47 +688,30 @@ export function ClientKeysPage() {
                       <Select.Indicator />
                     </Select.Trigger>
                     <Select.Popover>
-                      <ListBox>
-                        {groups.map((g) => (
-                          <ListBox.Item key={g.id} id={g.id} textValue={g.name}>
-                            {g.name} ({g.slug})
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                        ))}
+                      <ListBox className="max-h-72 overflow-y-auto">
+                        {groups.map((g) => {
+                          const label = formatGroupDisplayLabel(g.name, g.slug);
+                          return (
+                            <ListBox.Item key={g.id} id={g.id} textValue={label}>
+                              {label}
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          );
+                        })}
                       </ListBox>
                     </Select.Popover>
                   </Select>
 
-                  <div className="flex flex-col gap-2">
-                    <Label>允许访问的路由分组（全不选表示不限制）</Label>
-                    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border/70 bg-surface-secondary/50 p-3 sm:grid-cols-2">
-                      {groups.map((g) => {
-                        const checked = form.allowedGroupIds.includes(g.id);
-                        return (
-                          <Checkbox
-                            key={g.id}
-                            variant="secondary"
-                            isSelected={checked}
-                            onChange={(next) =>
-                              setForm((p) => ({
-                                ...p,
-                                allowedGroupIds: next
-                                  ? [...p.allowedGroupIds, g.id]
-                                  : p.allowedGroupIds.filter((id) => id !== g.id),
-                              }))
-                            }
-                          >
-                            <Checkbox.Content>
-                              <Checkbox.Control>
-                                <Checkbox.Indicator />
-                              </Checkbox.Control>
-                              {g.name}
-                            </Checkbox.Content>
-                          </Checkbox>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <GroupMultiSelectField
+                    groups={groups}
+                    value={form.allowedGroupIds}
+                    onChange={(allowedGroupIds) =>
+                      setForm((p) => ({ ...p, allowedGroupIds }))
+                    }
+                    label="允许访问的路由分组"
+                    description="留空表示允许访问全部已启用分组；勾选后令牌仅可路由到所选分组"
+                    emptySelectionText="未限制（允许全部分组）"
+                  />
                 </>
               )}
 

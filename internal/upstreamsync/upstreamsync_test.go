@@ -41,7 +41,6 @@ func newMemSyncStore() *memSyncStore {
 				MaxSwitches:           3,
 				OutlierMaxEjectionPct: 10,
 				StickyEnabled:         true,
-				GroupCostMultiplier:   1.0,
 				Enabled:               true,
 				CreatedAt:             now,
 				UpdatedAt:             now,
@@ -231,8 +230,11 @@ func (m *memSyncStore) UpdateUpstreamKeyRatio(
 	if !ok {
 		return nil, ErrNotFound
 	}
-	mult := multiplier
-	k.CostMultiplierOverride = &mult
+	if multiplier > 0 {
+		k.GroupMultiplier = multiplier
+	} else if k.GroupMultiplier <= 0 {
+		k.GroupMultiplier = 1.0
+	}
 	if upstreamGroup != "" {
 		k.UpstreamGroup = upstreamGroup
 	}
@@ -396,23 +398,24 @@ func TestProbeRatio_NewAPINoMgmtToken_MultiGroupSelectionAndConfirmation(t *test
 
 	origMult := 1.25
 	st.upstreams["up_na"] = domain.Upstream{
-		ID:           "up_na",
-		Name:         "Public NewAPI",
-		Protocol:     domain.ProtocolOpenAIChat,
-		BaseURL:      newAPISrv.URL,
-		UpstreamType: domain.UpstreamTypeNewAPI,
-		Enabled:      true,
+		ID:             "up_na",
+		Name:           "Public NewAPI",
+		Protocol:       domain.ProtocolOpenAIChat,
+		BaseURL:        newAPISrv.URL,
+		CostMultiplier: 0.5,
+		UpstreamType:   domain.UpstreamTypeNewAPI,
+		Enabled:        true,
 	}
 	st.keys["uk_na"] = domain.UpstreamKey{
-		ID:                     "uk_na",
-		UpstreamID:             "up_na",
-		Name:                   "Single SK",
-		SecretPlain:            "sk-only-one-key",
-		CostMultiplierOverride: &origMult,
-		Enabled:                true,
+		ID:              "uk_na",
+		UpstreamID:      "up_na",
+		Name:            "Single SK",
+		SecretPlain:     "sk-only-one-key",
+		GroupMultiplier: origMult,
+		Enabled:         true,
 	}
 
-	// Step 1: Without group hint -> returns needs_group_selection, preserving original multiplier 1.25!
+	// Step 1: Without group hint -> returns needs_group_selection, preserving original GroupMultiplier 1.25!
 	first, err := svc.SyncKeyRatio(ctx, "uk_na", "")
 	if err != nil {
 		t.Fatalf("SyncKeyRatio step 1: %v", err)
@@ -421,11 +424,11 @@ func TestProbeRatio_NewAPINoMgmtToken_MultiGroupSelectionAndConfirmation(t *test
 		t.Fatalf("expected needs_group_selection with 3 candidates, got %+v", first)
 	}
 	savedKey, _ := st.GetUpstreamKey(ctx, "uk_na")
-	if savedKey.CostMultiplierOverride == nil || *savedKey.CostMultiplierOverride != 1.25 {
-		t.Fatalf("expected existing multiplier 1.25 untouched on needs_group_selection, got %v", savedKey.CostMultiplierOverride)
+	if savedKey.GroupMultiplier != 1.25 {
+		t.Fatalf("expected existing GroupMultiplier 1.25 untouched on needs_group_selection, got %v", savedKey.GroupMultiplier)
 	}
 
-	// Step 2: User selects "svip" -> persists 0.55 and UpstreamGroup="svip"!
+	// Step 2: User selects "svip" -> persists GroupMultiplier=0.55 and UpstreamGroup="svip", leaving Upstream.CostMultiplier=0.5 untouched!
 	second, err := svc.SyncKeyRatio(ctx, "uk_na", "svip")
 	if err != nil {
 		t.Fatalf("SyncKeyRatio step 2: %v", err)
@@ -434,8 +437,15 @@ func TestProbeRatio_NewAPINoMgmtToken_MultiGroupSelectionAndConfirmation(t *test
 		t.Fatalf("expected synced 0.55 for svip, got %+v", second)
 	}
 	savedKey, _ = st.GetUpstreamKey(ctx, "uk_na")
-	if savedKey.CostMultiplierOverride == nil || *savedKey.CostMultiplierOverride != 0.55 || savedKey.UpstreamGroup != "svip" {
+	if savedKey.GroupMultiplier != 0.55 || savedKey.UpstreamGroup != "svip" {
 		t.Fatalf("expected persisted 0.55 / svip, got %+v", savedKey)
+	}
+	upNA := st.upstreams["up_na"]
+	if upNA.CostMultiplier != 0.5 {
+		t.Fatalf("expected upstream CostMultiplier=0.5 untouched by SyncKeyRatio, got %v", upNA.CostMultiplier)
+	}
+	if eff := domain.EffectiveKeyCostMultiplier(&upNA, savedKey); eff < 0.2749 || eff > 0.2751 {
+		t.Fatalf("expected effective cost multiplier 0.5 * 0.55 = 0.275, got %v", eff)
 	}
 }
 
@@ -573,11 +583,12 @@ func TestNewAPISync_PreviewAdoptCreateManualKeySafetyAndExclusionsMemory(t *test
 
 	manualMult := 0.99
 	st.upstreams["up_1"] = domain.Upstream{
-		ID:           "up_1",
-		Name:         "NewAPI Hub",
-		Protocol:     domain.ProtocolOpenAIChat,
-		BaseURL:      mockNewAPI.URL,
-		UpstreamType: domain.UpstreamTypeAuto,
+		ID:             "up_1",
+		Name:           "NewAPI Hub",
+		Protocol:       domain.ProtocolOpenAIChat,
+		BaseURL:        mockNewAPI.URL,
+		CostMultiplier: 0.5,
+		UpstreamType:   domain.UpstreamTypeAuto,
 		SyncConfig: domain.UpstreamSyncConfig{
 			AutoSyncEnabled:     true,
 			IntervalMinutes:     30,
@@ -589,15 +600,15 @@ func TestNewAPISync_PreviewAdoptCreateManualKeySafetyAndExclusionsMemory(t *test
 	}
 	// Pre-existing manual key (matches token 101) + another manual key matching masked token 103
 	st.keys["uk_manual_1"] = domain.UpstreamKey{
-		ID:                     "uk_manual_1",
-		UpstreamID:             "up_1",
-		Name:                   "Handcrafted Key",
-		SecretPlain:            "sk-manualsecret11112222",
-		CostMultiplierOverride: &manualMult,
-		ModelAllowlist:         []string{"custom-private-model"},
-		GroupIDs:               []string{"grp_default"},
-		ManagedSource:          "", // Manual!
-		Enabled:                true,
+		ID:              "uk_manual_1",
+		UpstreamID:      "up_1",
+		Name:            "Handcrafted Key",
+		SecretPlain:     "sk-manualsecret11112222",
+		GroupMultiplier: manualMult,
+		ModelAllowlist:  []string{"custom-private-model"},
+		GroupIDs:        []string{"grp_default"},
+		ManagedSource:   "", // Manual!
+		Enabled:         true,
 	}
 	st.keys["uk_manual_empty_grp"] = domain.UpstreamKey{
 		ID:            "uk_manual_empty_grp",
@@ -675,7 +686,7 @@ func TestNewAPISync_PreviewAdoptCreateManualKeySafetyAndExclusionsMemory(t *test
 	// Verify manual key uk_manual_1 was 100% untouched!
 	manualAfter, _ := st.GetUpstreamKey(ctx, "uk_manual_1")
 	if manualAfter.SecretPlain != "sk-manualsecret11112222" ||
-		*manualAfter.CostMultiplierOverride != 0.99 ||
+		manualAfter.GroupMultiplier != 0.99 ||
 		!reflect.DeepEqual(manualAfter.ModelAllowlist, []string{"custom-private-model"}) ||
 		manualAfter.ManagedSource != "" {
 		t.Fatalf("SAFETY RED LINE VIOLATED: manual key mutated: %+v", manualAfter)
@@ -715,8 +726,13 @@ func TestNewAPISync_PreviewAdoptCreateManualKeySafetyAndExclusionsMemory(t *test
 	sched.RunOnce(ctx)
 
 	svipRefreshed, _ := st.GetUpstreamKey(ctx, svipKeyID)
-	if svipRefreshed.CostMultiplierOverride == nil || *svipRefreshed.CostMultiplierOverride != 0.50 {
-		t.Fatalf("expected scheduler refresh to update svip ratio to 0.50, got %v", svipRefreshed.CostMultiplierOverride)
+	if svipRefreshed.GroupMultiplier != 0.50 {
+		t.Fatalf("expected scheduler refresh to update svip ratio to 0.50, got %v", svipRefreshed.GroupMultiplier)
+	}
+	if upAfter := st.upstreams["up_1"]; upAfter.CostMultiplier != 0.5 {
+		t.Fatalf("expected upstream CostMultiplier=0.5 preserved across SyncNewAPIGroups/Scheduler, got %v", upAfter.CostMultiplier)
+	} else if eff := domain.EffectiveKeyCostMultiplier(&upAfter, svipRefreshed); eff < 0.2499 || eff > 0.2501 {
+		t.Fatalf("expected effective cost multiplier 0.5 * 0.50 = 0.25, got %v", eff)
 	}
 	if slices.Contains(svipRefreshed.ModelAllowlist, "gpt-4o-mini") {
 		t.Fatalf("ModelSyncExclusions violated: excluded model gpt-4o-mini bounced back into ModelAllowlist: %v", svipRefreshed.ModelAllowlist)

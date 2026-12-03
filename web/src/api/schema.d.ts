@@ -841,9 +841,10 @@ export interface components {
             };
             /**
              * Format: double
+             * @description Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0), multiplied with each key's groupMultiplier
              * @default 1
              */
-            defaultCostMultiplier: number;
+            costMultiplier: number;
             /** @default 100 */
             defaultPriority: number;
             /** @default 100 */
@@ -882,8 +883,11 @@ export interface components {
             extraHeaders: {
                 [key: string]: string;
             };
-            /** Format: double */
-            defaultCostMultiplier: number;
+            /**
+             * Format: double
+             * @description Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0)
+             */
+            costMultiplier: number;
             defaultPriority: number;
             defaultWeight: number;
             supportedModels: string[];
@@ -923,8 +927,12 @@ export interface components {
             tpmLimit: number;
             priorityOverride?: number | null;
             weightOverride?: number | null;
-            /** Format: double */
-            costMultiplierOverride?: number | null;
+            /**
+             * Format: double
+             * @description Key-level upstream billing group multiplier (default 1.0), multiplied by upstream.costMultiplier
+             * @default 1
+             */
+            groupMultiplier: number;
             modelAllowlist?: string[];
             modelSyncExclusions?: string[];
             disabledCapabilities?: components["schemas"]["Capability"][];
@@ -942,8 +950,11 @@ export interface components {
             tpmLimit?: number;
             priorityOverride?: number | null;
             weightOverride?: number | null;
-            /** Format: double */
-            costMultiplierOverride?: number | null;
+            /**
+             * Format: double
+             * @description Key-level upstream billing group multiplier, multiplied by upstream.costMultiplier
+             */
+            groupMultiplier?: number;
             modelAllowlist?: string[];
             modelSyncExclusions?: string[];
             disabledCapabilities?: components["schemas"]["Capability"][];
@@ -964,8 +975,17 @@ export interface components {
             queuedWaiters?: number;
             priorityOverride?: number | null;
             weightOverride?: number | null;
-            /** Format: double */
-            costMultiplierOverride?: number | null;
+            /**
+             * Format: double
+             * @description Key-level upstream billing group multiplier (default 1.0), multiplied by upstream.costMultiplier
+             * @default 1
+             */
+            groupMultiplier: number;
+            /**
+             * Format: double
+             * @description Computed supplier cost multiplier (upstream.costMultiplier * key.groupMultiplier)
+             */
+            effectiveCostMultiplier: number;
             modelAllowlist: string[];
             modelSyncExclusions: string[];
             disabledCapabilities: components["schemas"]["Capability"][];
@@ -1024,7 +1044,10 @@ export interface components {
             /** @enum {string} */
             status: "synced" | "needs_group_selection" | "unsupported";
             source: string;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Synced upstream billing group ratio written to key.groupMultiplier without overwriting upstream.costMultiplier
+             */
             multiplier?: number | null;
             upstreamGroup?: string;
             message?: string;
@@ -1136,8 +1159,6 @@ export interface components {
             upstreamId: string;
             priorityOverride?: number | null;
             weightOverride?: number | null;
-            /** Format: double */
-            costMultiplierOverride?: number | null;
             modelRewrites?: {
                 [key: string]: string;
             };
@@ -1154,8 +1175,6 @@ export interface components {
             upstreamKeyId: string;
             priorityOverride?: number | null;
             weightOverride?: number | null;
-            /** Format: double */
-            costMultiplierOverride?: number | null;
         };
         RouteGroupUpsertRequest: {
             slug: string;
@@ -1174,11 +1193,6 @@ export interface components {
             outlierMaxEjectionPct: number;
             /** @default true */
             stickyEnabled: boolean;
-            /**
-             * Format: double
-             * @default 1
-             */
-            groupCostMultiplier: number;
             modelAllowlist?: string[];
             fallbackGroupIds?: string[];
             modelFallbacks?: {
@@ -1211,8 +1225,6 @@ export interface components {
             maxSwitches: number;
             outlierMaxEjectionPct: number;
             stickyEnabled: boolean;
-            /** Format: double */
-            groupCostMultiplier: number;
             modelAllowlist: string[];
             fallbackGroupIds: string[];
             modelFallbacks: {

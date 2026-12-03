@@ -404,10 +404,6 @@ func (b *FlowBus) SnapshotTopology(
 
 		explicitKeyBindings := buildExplicitKeyBindings(g)
 		upstreamBindings := buildUpstreamBindings(g)
-		groupMult := 1.0
-		if g.GroupCostMultiplier > 0 {
-			groupMult = g.GroupCostMultiplier
-		}
 
 		type laneCandidate struct {
 			lane   domain.TopologyLane
@@ -470,20 +466,7 @@ func (b *FlowBus) SnapshotTopology(
 					weight = 100
 				}
 
-				baseMult := u.DefaultCostMultiplier
-				if hasUpBinding && upBinding.CostMultiplierOverride != nil {
-					baseMult = *upBinding.CostMultiplierOverride
-				}
-				if k.CostMultiplierOverride != nil {
-					baseMult = *k.CostMultiplierOverride
-				}
-				if hasKeyBinding && kb.CostMultiplierOverride != nil {
-					baseMult = *kb.CostMultiplierOverride
-				}
-				if baseMult <= 0 {
-					baseMult = 1.0
-				}
-				costMult := baseMult * groupMult
+				costMult := domain.EffectiveKeyCostMultiplier(u, k)
 
 				lane := domain.TopologyLane{
 					UpstreamID:     u.ID,

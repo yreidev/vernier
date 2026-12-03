@@ -35,3 +35,9 @@
 ## ADR-008：品牌视觉标志定稿（非拟物 2D Flat-Plus 正负形「星芒准星 × V」）
 - **结论**：正式选定非拟物化高阶抽象几何（Flat-Plus Vector）**方案 A：正负形「星芒准星 × V」**作为 `Vernier` 官方品牌标志，统一输出 `web/public/{logo.webp,logo.png,favicon.ico,favicon-32.png,favicon-64.png,apple-touch-icon.png}` 并接入控制台（`VernierLogo.tsx`、`AppShell.tsx`、`LoginPage.tsx`、`RoutingFlowCanvas.tsx`、`web/index.html`）与 `README.md`。
 - **依据**：外轮廓为极简 2D 几何大写字母 `V`（`#4F46E5 → #2563EB → #06B6D4` 线性渐变），内部利用横向游标合度切缝与内凹圆弧在纯负空间中构筑四芒光学准星 / AI 领航星轨，兼顾单色剪影识别度、`16px–512px` 跨尺寸清晰度及现代开发者工具控制台的一致视觉气质。
+
+## ADR-009：双因子真实进货成本倍率模型与多分组可扩展导航
+- **结论**：
+  - **成本倍率收敛为唯一正交双因子乘法公式**：`EffectiveCostMultiplier = Upstream.CostMultiplier × UpstreamKey.GroupMultiplier`。其中 `Upstream.CostMultiplier`（渠道成本系数，默认 `1.0`）代表站点级充值折扣或汇率系数（如 5 折充值 `0.5`），`UpstreamKey.GroupMultiplier`（上游分组倍率，默认 `1.0`）代表单把密钥在上游站点所选计费分组的标价倍率；执行「同步倍率」或「New-API 分组同步」仅更新 `GroupMultiplier`，完整保留渠道成本系数。
+  - **端到端移除路由分组与绑定级倍率字段**：鉴于 [ADR-003](#adr-003业务边界裁剪聚焦转发与调度) 明确 `Vernier` 不做下游售卖计费，路由分组仅承担选路池职责，彻底移除 `route_groups.group_cost_multiplier`、`group_upstreams.cost_multiplier_override` 与 `group_keys.cost_multiplier_override`，避免与“上游分组倍率”产生概念混淆。
+  - **面向 50–100+ 路由分组的控制台可扩展导航**：将 `GroupsPage` 从单行横向 Tabs 重构为左侧可搜索/按策略过滤的分组目录 + 右侧详情双栏 Master-Detail 架构（窄屏降级为可搜索下拉选择器），同步将 `TopologyPage` 分组筛选及全站多处平铺分组多选升级为可搜索有限高组件，并支持 `⌘K` 命令面板直达任意路由分组（`/groups?group=<slug>`）。

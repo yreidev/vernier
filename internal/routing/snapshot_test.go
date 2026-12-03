@@ -56,14 +56,14 @@ func TestSnapshot_ModelWildcardAliasAndExactPrecedence(t *testing.T) {
 		},
 		upstreams: []domain.Upstream{
 			{
-				ID:                    "up_1",
-				Name:                  "Anthropic Relay",
-				Protocol:              domain.ProtocolAnthropic,
-				BaseURL:               "https://relay.example.com",
-				DefaultCostMultiplier: 0.8,
-				DefaultPriority:       100,
-				DefaultWeight:         100,
-				SupportedModels:       []string{"claude-sonnet-4*", "claude-opus-4*"},
+				ID:              "up_1",
+				Name:            "Anthropic Relay",
+				Protocol:        domain.ProtocolAnthropic,
+				BaseURL:         "https://relay.example.com",
+				CostMultiplier:  0.8,
+				DefaultPriority: 100,
+				DefaultWeight:   100,
+				SupportedModels: []string{"claude-sonnet-4*", "claude-opus-4*"},
 				ModelAliases: map[string]string{
 					"claude-*":             "claude-sonnet-4-from-broad",
 					"claude-sonnet-*":      "claude-sonnet-4-from-specific",
@@ -180,31 +180,32 @@ func TestSnapshot_CrossProtocolSwitchAndOverridePrecedence(t *testing.T) {
 	loader := &memLoader{
 		upstreams: []domain.Upstream{
 			{
-				ID:                    "up_anth",
-				Name:                  "Native Anthropic",
-				Protocol:              domain.ProtocolAnthropic,
-				BaseURL:               "https://api.anthropic.com",
-				DefaultCostMultiplier: 1.0,
-				DefaultPriority:       100,
-				DefaultWeight:         100,
-				Enabled:               true,
+				ID:              "up_anth",
+				Name:            "Native Anthropic",
+				Protocol:        domain.ProtocolAnthropic,
+				BaseURL:         "https://api.anthropic.com",
+				CostMultiplier:  0.5,
+				DefaultPriority: 100,
+				DefaultWeight:   100,
+				Enabled:         true,
 				Keys: []domain.UpstreamKey{
 					{
-						ID:             "uk_default_inherited",
-						UpstreamID:     "up_anth",
-						Name:           "Inherit Binding",
-						Enabled:        true,
-						MaxConcurrency: 10,
+						ID:              "uk_default_inherited",
+						UpstreamID:      "up_anth",
+						Name:            "Inherit Binding",
+						GroupMultiplier: 1.5,
+						Enabled:         true,
+						MaxConcurrency:  10,
 					},
 					{
-						ID:                     "uk_key_override",
-						UpstreamID:             "up_anth",
-						Name:                   "Key Override",
-						PriorityOverride:       intPtr(300),
-						WeightOverride:         intPtr(50),
-						CostMultiplierOverride: floatPtr(0.4),
-						Enabled:                true,
-						MaxConcurrency:         10,
+						ID:               "uk_key_override",
+						UpstreamID:       "up_anth",
+						Name:             "Key Override",
+						PriorityOverride: intPtr(300),
+						WeightOverride:   intPtr(50),
+						GroupMultiplier:  0.8,
+						Enabled:          true,
+						MaxConcurrency:   10,
 					},
 					{
 						ID:         "uk_disabled",
@@ -215,14 +216,14 @@ func TestSnapshot_CrossProtocolSwitchAndOverridePrecedence(t *testing.T) {
 				},
 			},
 			{
-				ID:                    "up_openai",
-				Name:                  "OpenAI Cross-Proto",
-				Protocol:              domain.ProtocolOpenAIChat,
-				BaseURL:               "https://api.openai.com",
-				DefaultCostMultiplier: 0.5,
-				DefaultPriority:       80,
-				DefaultWeight:         60,
-				Enabled:               true,
+				ID:              "up_openai",
+				Name:            "OpenAI Cross-Proto",
+				Protocol:        domain.ProtocolOpenAIChat,
+				BaseURL:         "https://api.openai.com",
+				CostMultiplier:  0.5,
+				DefaultPriority: 80,
+				DefaultWeight:   60,
+				Enabled:         true,
 				Keys: []domain.UpstreamKey{
 					{
 						ID:         "uk_oai_1",
@@ -253,11 +254,10 @@ func TestSnapshot_CrossProtocolSwitchAndOverridePrecedence(t *testing.T) {
 				Enabled:            true,
 				Bindings: []domain.GroupUpstreamBinding{
 					{
-						GroupID:                "grp_strict",
-						UpstreamID:             "up_anth",
-						PriorityOverride:       intPtr(200),
-						WeightOverride:         intPtr(75),
-						CostMultiplierOverride: floatPtr(0.75),
+						GroupID:          "grp_strict",
+						UpstreamID:       "up_anth",
+						PriorityOverride: intPtr(200),
+						WeightOverride:   intPtr(75),
 					},
 					{
 						GroupID:    "grp_strict",
@@ -413,15 +413,15 @@ func TestSnapshot_ConcurrentReloadAndReads(t *testing.T) {
 		},
 		upstreams: []domain.Upstream{
 			{
-				ID:                    "up_1",
-				Name:                  "U1",
-				Protocol:              domain.ProtocolAnthropic,
-				DefaultCostMultiplier: 1.0,
-				DefaultPriority:       100,
-				DefaultWeight:         100,
-				SupportedModels:       []string{"claude-sonnet-4"},
-				Enabled:               true,
-				Keys:                  []domain.UpstreamKey{{ID: "uk_1", UpstreamID: "up_1", Enabled: true}},
+				ID:              "up_1",
+				Name:            "U1",
+				Protocol:        domain.ProtocolAnthropic,
+				CostMultiplier:  1.0,
+				DefaultPriority: 100,
+				DefaultWeight:   100,
+				SupportedModels: []string{"claude-sonnet-4"},
+				Enabled:         true,
+				Keys:            []domain.UpstreamKey{{ID: "uk_1", UpstreamID: "up_1", Enabled: true}},
 			},
 		},
 		groups: []domain.RouteGroup{
@@ -500,34 +500,35 @@ func TestSnapshot_KeyLevelGroupIsolationOverridesAndGroupMultiplier(t *testing.T
 	loader := &memLoader{
 		upstreams: []domain.Upstream{
 			{
-				ID:                    "up_shared",
-				Name:                  "Shared Relay",
-				Protocol:              domain.ProtocolAnthropic,
-				BaseURL:               "https://shared.example.com",
-				DefaultCostMultiplier: 1.0,
-				DefaultPriority:       100,
-				DefaultWeight:         100,
-				SupportedModels:       []string{"claude-sonnet-4", "claude-opus-4", "gpt-5"},
-				ModelAliases:          map[string]string{"alias-up": "claude-sonnet-4"},
-				Enabled:               true,
+				ID:              "up_shared",
+				Name:            "Shared Relay",
+				Protocol:        domain.ProtocolAnthropic,
+				BaseURL:         "https://shared.example.com",
+				CostMultiplier:  0.5,
+				DefaultPriority: 100,
+				DefaultWeight:   100,
+				SupportedModels: []string{"claude-sonnet-4", "claude-opus-4", "gpt-5"},
+				ModelAliases:    map[string]string{"alias-up": "claude-sonnet-4"},
+				Enabled:         true,
 				Keys: []domain.UpstreamKey{
 					{
-						ID:             "uk_inherit",
-						UpstreamID:     "up_shared",
-						Name:           "Channel Inherited Key",
-						ModelAllowlist: []string{"claude-sonnet-4", "gpt-5"},
-						Enabled:        true,
+						ID:              "uk_inherit",
+						UpstreamID:      "up_shared",
+						Name:            "Channel Inherited Key",
+						GroupMultiplier: 0, // <= 0 falls back to 1.0
+						ModelAllowlist:  []string{"claude-sonnet-4", "gpt-5"},
+						Enabled:         true,
 					},
 					{
-						ID:                     "uk_vip_isolated",
-						UpstreamID:             "up_shared",
-						Name:                   "VIP Isolated Key",
-						GroupIDs:               []string{"grp_vip"},
-						PriorityOverride:       intPtr(250),
-						WeightOverride:         intPtr(60),
-						CostMultiplierOverride: floatPtr(0.5),
-						ModelAllowlist:         []string{"claude-opus-4", "claude-sonnet-4"},
-						Enabled:                true,
+						ID:               "uk_vip_isolated",
+						UpstreamID:       "up_shared",
+						Name:             "VIP Isolated Key",
+						GroupIDs:         []string{"grp_vip"},
+						PriorityOverride: intPtr(250),
+						WeightOverride:   intPtr(60),
+						GroupMultiplier:  2.5,
+						ModelAllowlist:   []string{"claude-opus-4", "claude-sonnet-4"},
+						Enabled:          true,
 					},
 					{
 						ID:         "uk_disabled_vip",
@@ -539,25 +540,25 @@ func TestSnapshot_KeyLevelGroupIsolationOverridesAndGroupMultiplier(t *testing.T
 				},
 			},
 			{
-				ID:                    "up_direct",
-				Name:                  "Direct Key-Only Upstream",
-				Protocol:              domain.ProtocolAnthropic,
-				BaseURL:               "https://direct.example.com",
-				DefaultCostMultiplier: 0.8,
-				DefaultPriority:       90,
-				DefaultWeight:         80,
-				SupportedModels:       []string{"claude-sonnet-4-20250514"},
-				ModelAliases:          map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"},
-				Enabled:               true,
+				ID:              "up_direct",
+				Name:            "Direct Key-Only Upstream",
+				Protocol:        domain.ProtocolAnthropic,
+				BaseURL:         "https://direct.example.com",
+				CostMultiplier:  0.14,
+				DefaultPriority: 90,
+				DefaultWeight:   80,
+				SupportedModels: []string{"claude-sonnet-4-20250514"},
+				ModelAliases:    map[string]string{"claude-sonnet-4": "claude-sonnet-4-20250514"},
+				Enabled:         true,
 				Keys: []domain.UpstreamKey{
 					{
-						ID:                     "uk_direct_1",
-						UpstreamID:             "up_direct",
-						Name:                   "Direct Bound Key",
-						PriorityOverride:       intPtr(180),
-						WeightOverride:         intPtr(40),
-						CostMultiplierOverride: floatPtr(0.6),
-						Enabled:                true,
+						ID:               "uk_direct_1",
+						UpstreamID:       "up_direct",
+						Name:             "Direct Bound Key",
+						PriorityOverride: intPtr(180),
+						WeightOverride:   intPtr(40),
+						GroupMultiplier:  1.70,
+						Enabled:          true,
 					},
 					{
 						ID:         "uk_direct_untagged",
@@ -570,49 +571,44 @@ func TestSnapshot_KeyLevelGroupIsolationOverridesAndGroupMultiplier(t *testing.T
 		},
 		groups: []domain.RouteGroup{
 			{
-				ID:                  "grp_default",
-				Slug:                "default",
-				Name:                "Default",
-				RoutingStrategy:     domain.StrategyAutoCost,
-				AllowCrossProtocol:  true,
-				GroupCostMultiplier: 0, // <= 0 falls back to 1.0
-				ModelAllowlist:      []string{"claude-*"},
-				Enabled:             true,
+				ID:                 "grp_default",
+				Slug:               "default",
+				Name:               "Default",
+				RoutingStrategy:    domain.StrategyAutoCost,
+				AllowCrossProtocol: true,
+				ModelAllowlist:     []string{"claude-*"},
+				Enabled:            true,
 				Bindings: []domain.GroupUpstreamBinding{
 					{
-						GroupID:                "grp_default",
-						UpstreamID:             "up_shared",
-						PriorityOverride:       intPtr(150),
-						WeightOverride:         intPtr(120),
-						CostMultiplierOverride: floatPtr(0.9),
+						GroupID:          "grp_default",
+						UpstreamID:       "up_shared",
+						PriorityOverride: intPtr(150),
+						WeightOverride:   intPtr(120),
 					},
 				},
 			},
 			{
-				ID:                  "grp_vip",
-				Slug:                "vip",
-				Name:                "VIP",
-				RoutingStrategy:     domain.StrategyManual,
-				AllowCrossProtocol:  true,
-				GroupCostMultiplier: 1.5,
-				Enabled:             true,
+				ID:                 "grp_vip",
+				Slug:               "vip",
+				Name:               "VIP",
+				RoutingStrategy:    domain.StrategyManual,
+				AllowCrossProtocol: true,
+				Enabled:            true,
 				Bindings: []domain.GroupUpstreamBinding{
 					{
-						GroupID:                "grp_vip",
-						UpstreamID:             "up_shared",
-						PriorityOverride:       intPtr(140),
-						WeightOverride:         intPtr(110),
-						CostMultiplierOverride: floatPtr(0.8),
-						ModelRewrites:          map[string]string{"vip-opus": "claude-opus-4"},
+						GroupID:          "grp_vip",
+						UpstreamID:       "up_shared",
+						PriorityOverride: intPtr(140),
+						WeightOverride:   intPtr(110),
+						ModelRewrites:    map[string]string{"vip-opus": "claude-opus-4"},
 					},
 				},
 				KeyBindings: []domain.GroupKeyBinding{
 					{
-						GroupID:                "grp_vip",
-						UpstreamKeyID:          "uk_direct_1",
-						PriorityOverride:       intPtr(400),
-						WeightOverride:         intPtr(95),
-						CostMultiplierOverride: floatPtr(0.4),
+						GroupID:          "grp_vip",
+						UpstreamKeyID:    "uk_direct_1",
+						PriorityOverride: intPtr(400),
+						WeightOverride:   intPtr(95),
 					},
 				},
 			},
@@ -639,15 +635,16 @@ func TestSnapshot_KeyLevelGroupIsolationOverridesAndGroupMultiplier(t *testing.T
 	if len(defCands) != 1 || defCands[0].Key.ID != "uk_inherit" {
 		t.Fatalf("grp_default candidates = %+v, want only [uk_inherit]", defCands)
 	}
-	if defCands[0].Priority != 150 || defCands[0].Weight != 120 || defCands[0].CostMultiplier != 0.9 {
+	// GroupMultiplier <= 0 falls back to 1.0 -> 0.5 * 1.0 = 0.5
+	if defCands[0].Priority != 150 || defCands[0].Weight != 120 || defCands[0].CostMultiplier != 0.5 {
 		t.Fatalf("grp_default override mismatch: prio=%d weight=%d cost=%v",
 			defCands[0].Priority, defCands[0].Weight, defCands[0].CostMultiplier)
 	}
 
-	// 2. VIP group:
-	// - uk_inherit (channel binding, GroupIDs empty) -> baseMult 0.8 * groupMult 1.5 = 1.2
-	// - uk_vip_isolated (GroupIDs=["grp_vip"], Key overrides beat GroupUpstreamBinding) -> prio=250, weight=60, cost=0.5*1.5=0.75
-	// - uk_direct_1 (KeyBindings override beats Key override; up_direct not in Bindings; Upstream ModelAliases still apply!) -> prio=400, weight=95, cost=0.4*1.5=0.6
+	// 2. VIP group (route group never alters cost multiplier; CostMultiplier = Upstream.CostMultiplier * Key.GroupMultiplier):
+	// - uk_inherit -> 0.5 * 1.0 = 0.5
+	// - uk_vip_isolated -> 0.5 * 2.5 = 1.25
+	// - uk_direct_1 (KeyBindings Priority/Weight override beats Key override; up_direct not in Bindings; Upstream ModelAliases still apply!) -> prio=400, weight=95, cost=0.14*1.70=0.238
 	// - uk_direct_untagged MUST NOT be included because up_direct is not in grp_vip.Bindings.
 	vipGrp, _ := mgr.FindGroup("vip")
 	if got := mgr.CountEffectiveGroupKeys("grp_vip"); got != 3 {
@@ -663,17 +660,17 @@ func TestSnapshot_KeyLevelGroupIsolationOverridesAndGroupMultiplier(t *testing.T
 	}
 
 	cInherit := byKey["uk_inherit"]
-	if cInherit.Priority != 140 || cInherit.Weight != 110 || cInherit.CostMultiplier < 1.199 || cInherit.CostMultiplier > 1.201 {
+	if cInherit.Priority != 140 || cInherit.Weight != 110 || cInherit.CostMultiplier < 0.499 || cInherit.CostMultiplier > 0.501 {
 		t.Fatalf("uk_inherit in vip mismatch: prio=%d weight=%d cost=%v", cInherit.Priority, cInherit.Weight, cInherit.CostMultiplier)
 	}
 
 	cIsolated := byKey["uk_vip_isolated"]
-	if cIsolated.Priority != 250 || cIsolated.Weight != 60 || cIsolated.CostMultiplier < 0.749 || cIsolated.CostMultiplier > 0.751 {
+	if cIsolated.Priority != 250 || cIsolated.Weight != 60 || cIsolated.CostMultiplier < 1.249 || cIsolated.CostMultiplier > 1.251 {
 		t.Fatalf("uk_vip_isolated in vip mismatch: prio=%d weight=%d cost=%v", cIsolated.Priority, cIsolated.Weight, cIsolated.CostMultiplier)
 	}
 
 	cDirect := byKey["uk_direct_1"]
-	if cDirect.Priority != 400 || cDirect.Weight != 95 || cDirect.CostMultiplier < 0.599 || cDirect.CostMultiplier > 0.601 {
+	if cDirect.Priority != 400 || cDirect.Weight != 95 || cDirect.CostMultiplier < 0.2379 || cDirect.CostMultiplier > 0.2381 {
 		t.Fatalf("uk_direct_1 in vip mismatch: prio=%d weight=%d cost=%v", cDirect.Priority, cDirect.Weight, cDirect.CostMultiplier)
 	}
 	if cDirect.UpstreamModel != "claude-sonnet-4-20250514" {

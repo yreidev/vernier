@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -72,13 +73,13 @@ func TestINV_STORE_01_EncryptionMaskingAndRestartConsistency(t *testing.T) {
 	}
 
 	up, err := s1.CreateUpstream(ctx, &domain.Upstream{
-		Name:                  "Anthropic Official",
-		Protocol:              domain.ProtocolAnthropic,
-		BaseURL:               "https://api.anthropic.com/",
-		DefaultCostMultiplier: 1.0,
-		DefaultPriority:       100,
-		DefaultWeight:         100,
-		Enabled:               true,
+		Name:            "Anthropic Official",
+		Protocol:        domain.ProtocolAnthropic,
+		BaseURL:         "https://api.anthropic.com/",
+		CostMultiplier:  1.0,
+		DefaultPriority: 100,
+		DefaultWeight:   100,
+		Enabled:         true,
 	})
 	if err != nil {
 		t.Fatalf("CreateUpstream: %v", err)
@@ -257,17 +258,17 @@ func TestDefaultSeedAndFullCRUD_SQLiteMemory(t *testing.T) {
 
 	// 3. Upstreams & UpstreamKeys CRUD.
 	up, err := s.CreateUpstream(ctx, &domain.Upstream{
-		Name:                  "OpenAI Proxy",
-		Protocol:              domain.ProtocolOpenAIChat,
-		BaseURL:               "https://proxy.example.com/v1/",
-		ExtraHeaders:          map[string]string{"X-Org": "team-a"},
-		DefaultCostMultiplier: 0.5,
-		DefaultPriority:       120,
-		DefaultWeight:         80,
-		SupportedModels:       []string{"gpt-5", "gpt-4.1"},
-		ModelAliases:          map[string]string{"fast": "gpt-4.1"},
-		ProbeModel:            "gpt-4.1-mini",
-		Enabled:               true,
+		Name:            "OpenAI Proxy",
+		Protocol:        domain.ProtocolOpenAIChat,
+		BaseURL:         "https://proxy.example.com/v1/",
+		ExtraHeaders:    map[string]string{"X-Org": "team-a"},
+		CostMultiplier:  0.5,
+		DefaultPriority: 120,
+		DefaultWeight:   80,
+		SupportedModels: []string{"gpt-5", "gpt-4.1"},
+		ModelAliases:    map[string]string{"fast": "gpt-4.1"},
+		ProbeModel:      "gpt-4.1-mini",
+		Enabled:         true,
 	})
 	if err != nil {
 		t.Fatalf("CreateUpstream: %v", err)
@@ -293,7 +294,6 @@ func TestDefaultSeedAndFullCRUD_SQLiteMemory(t *testing.T) {
 
 	// 4. RouteGroups & Bindings CRUD.
 	prio := 250
-	cost := 0.35
 	customGrp, err := s.CreateRouteGroup(ctx, &domain.RouteGroup{
 		Slug:                  "prod-fast",
 		Name:                  "Prod Fast",
@@ -307,10 +307,9 @@ func TestDefaultSeedAndFullCRUD_SQLiteMemory(t *testing.T) {
 		Enabled:               true,
 		Bindings: []domain.GroupUpstreamBinding{
 			{
-				UpstreamID:             up.ID,
-				PriorityOverride:       &prio,
-				CostMultiplierOverride: &cost,
-				ModelRewrites:          map[string]string{"gpt-5-fast": "gpt-5"},
+				UpstreamID:       up.ID,
+				PriorityOverride: &prio,
+				ModelRewrites:    map[string]string{"gpt-5-fast": "gpt-5"},
 			},
 		},
 	})
@@ -719,8 +718,8 @@ func TestMigration002_UpDownAndPreserveExistingData(t *testing.T) {
 	}
 
 	// Step 2: Apply 002_key_groups_and_upstream_sync.sql and verify existing rows + defaults.
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("Up(2): %v", err)
+	if _, err := provider.UpTo(ctx, 2); err != nil {
+		t.Fatalf("UpTo(2): %v", err)
 	}
 	var mult float64
 	var allowJSON, upType, syncJSON, exclJSON string
@@ -749,12 +748,12 @@ func TestMigration002_UpDownAndPreserveExistingData(t *testing.T) {
 		t.Fatalf("migrated upstream_key exclusions = %q, want []", exclJSON)
 	}
 
-	// Step 3: Rollback to version 1 and re-apply version 2 cleanly.
+	// Step 3: Rollback to version 1 and re-apply cleanly.
 	if _, err := provider.DownTo(ctx, 1); err != nil {
 		t.Fatalf("DownTo(1): %v", err)
 	}
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("re-apply Up(2): %v", err)
+	if _, err := provider.UpTo(ctx, 2); err != nil {
+		t.Fatalf("re-apply UpTo(2): %v", err)
 	}
 }
 
@@ -766,8 +765,8 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRouteGroup(default): %v", err)
 	}
-	if defGrp.GroupCostMultiplier != 1.0 || len(defGrp.ModelAllowlist) != 0 {
-		t.Fatalf("default group multiplier/allowlist mismatch: %+v", defGrp)
+	if defGrp.Slug != "default" || len(defGrp.ModelAllowlist) != 0 {
+		t.Fatalf("default group allowlist mismatch: %+v", defGrp)
 	}
 
 	// 1. Upstream mgmt token encryption, ClearMgmtToken, SyncConfig defaults, and UpdateUpstreamMgmtAuthAndSync.
@@ -776,6 +775,7 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 		Name:           "NewAPI Hub",
 		Protocol:       domain.ProtocolOpenAIChat,
 		BaseURL:        "https://newapi.example.com",
+		CostMultiplier: 0.5,
 		MgmtUserID:     "1001",
 		MgmtTokenPlain: mgmtPlain,
 		Enabled:        true,
@@ -853,11 +853,10 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 
 	// 2. RouteGroups & UpstreamKeys multi-group bindings, KeyBindingsSet, GroupIDsSet, and override preservation.
 	grpA, err := s.CreateRouteGroup(ctx, &domain.RouteGroup{
-		Slug:                "svip",
-		Name:                "SVIP",
-		GroupCostMultiplier: 1.25,
-		ModelAllowlist:      []string{"claude-*", "gpt-5"},
-		Enabled:             true,
+		Slug:           "svip",
+		Name:           "SVIP",
+		ModelAllowlist: []string{"claude-*", "gpt-5"},
+		Enabled:        true,
 	})
 	if err != nil {
 		t.Fatalf("CreateRouteGroup(svip): %v", err)
@@ -884,6 +883,7 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 		Name:                "Managed SVIP Key",
 		SecretPlain:         "sk-newapi-svip-12345678",
 		MaxConcurrency:      20,
+		GroupMultiplier:     1.0,
 		ModelAllowlist:      []string{"claude-opus-4"},
 		ModelSyncExclusions: []string{"claude-instant-1"},
 		GroupIDs:            []string{grpB.ID, grpA.ID, grpA.ID}, // unsorted + duplicate
@@ -904,13 +904,11 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 
 	// Attach a custom PriorityOverride=777 on (grpA, uk) via ReplaceGroupKeyBindings.
 	overridePrio := 777
-	overrideCost := 0.65
 	if err := s.ReplaceGroupKeyBindings(ctx, grpA.ID, []domain.GroupKeyBinding{
 		{
-			GroupID:                grpA.ID,
-			UpstreamKeyID:          uk.ID,
-			PriorityOverride:       &overridePrio,
-			CostMultiplierOverride: &overrideCost,
+			GroupID:          grpA.ID,
+			UpstreamKeyID:    uk.ID,
+			PriorityOverride: &overridePrio,
 		},
 	}); err != nil {
 		t.Fatalf("ReplaceGroupKeyBindings: %v", err)
@@ -959,8 +957,7 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 		t.Fatalf("GetRouteGroup(grpA): %v", err)
 	}
 	if len(grpAReloaded.KeyBindings) != 1 ||
-		*grpAReloaded.KeyBindings[0].PriorityOverride != 777 ||
-		*grpAReloaded.KeyBindings[0].CostMultiplierOverride != 0.65 {
+		*grpAReloaded.KeyBindings[0].PriorityOverride != 777 {
 		t.Fatalf("surviving (grpA, uk) override lost after GroupIDs update: %+v", grpAReloaded.KeyBindings)
 	}
 	grpBReloaded, _ := s.GetRouteGroup(ctx, grpB.ID)
@@ -980,13 +977,14 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 		t.Fatalf("ListUpstreams Key.GroupIDs = %v, want [%s]", upList[0].Keys[0].GroupIDs, grpA.ID)
 	}
 
-	// UpdateUpstreamKeyRatio updates cost_multiplier_override, upstream_group (if non-empty), ratio_source, ratio_synced_at.
+	// UpdateUpstreamKeyRatio updates group_multiplier, upstream_group (if non-empty), ratio_source, ratio_synced_at,
+	// while keeping the parent upstream's cost_multiplier intact.
 	ratioTime := time.Date(2026, 12, 2, 12, 30, 0, 0, time.UTC)
 	ukRatio, err := s.UpdateUpstreamKeyRatio(ctx, uk.ID, 0.75, "", "cchp", ratioTime)
 	if err != nil {
 		t.Fatalf("UpdateUpstreamKeyRatio: %v", err)
 	}
-	if ukRatio.CostMultiplierOverride == nil || *ukRatio.CostMultiplierOverride != 0.75 ||
+	if ukRatio.GroupMultiplier != 0.75 ||
 		ukRatio.UpstreamGroup != "svip" || // preserved when upstreamGroup == ""
 		ukRatio.RatioSource != "cchp" ||
 		ukRatio.RatioSyncedAt == nil || !ukRatio.RatioSyncedAt.Equal(ratioTime) {
@@ -997,8 +995,12 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateUpstreamKeyRatio with group: %v", err)
 	}
-	if ukRatio2.UpstreamGroup != "ultra" || ukRatio2.RatioSource != "new_api" || *ukRatio2.CostMultiplierOverride != 0.55 {
+	if ukRatio2.UpstreamGroup != "ultra" || ukRatio2.RatioSource != "new_api" || ukRatio2.GroupMultiplier != 0.55 {
 		t.Fatalf("UpdateUpstreamKeyRatio group update mismatch: %+v", ukRatio2)
+	}
+	parentAfterSync, err := s.GetUpstream(ctx, up.ID)
+	if err != nil || parentAfterSync.CostMultiplier != 0.5 {
+		t.Fatalf("parent upstream CostMultiplier should stay 0.5, got %v (err=%v)", parentAfterSync, err)
 	}
 }
 
@@ -1066,8 +1068,8 @@ func TestMigration003_UpDownAndPreserveExistingData(t *testing.T) {
 	}
 
 	// Step 2: Apply 003 migration and verify existing data + new column defaults + error_rules table + indexes.
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("Up(3): %v", err)
+	if _, err := provider.UpTo(ctx, 3); err != nil {
+		t.Fatalf("UpTo(3): %v", err)
 	}
 
 	var fbJSON, mfJSON, cfJSON, qPolicy string
@@ -1157,11 +1159,13 @@ func TestMigration003_UpDownAndPreserveExistingData(t *testing.T) {
 		t.Fatalf("DownTo(2): %v", err)
 	}
 	var legacyName string
-	if err := sqlDB.QueryRowContext(ctx, `SELECT name FROM route_groups WHERE id = 'grp_v2'`).Scan(&legacyName); err != nil || legacyName != "V2 Group" {
+	if err := sqlDB.QueryRowContext(ctx,
+		`SELECT name FROM route_groups WHERE id = 'grp_v2'`,
+	).Scan(&legacyName); err != nil || legacyName != "V2 Group" {
 		t.Fatalf("legacy route_group lost after DownTo(2): name=%q err=%v", legacyName, err)
 	}
-	if _, err := provider.Up(ctx); err != nil {
-		t.Fatalf("re-apply Up(3): %v", err)
+	if _, err := provider.UpTo(ctx, 3); err != nil {
+		t.Fatalf("re-apply UpTo(3): %v", err)
 	}
 	if err := sqlDB.QueryRowContext(ctx, `SELECT name FROM route_groups WHERE id = 'grp_v2'`).Scan(&legacyName); err != nil || legacyName != "V2 Group" {
 		t.Fatalf("legacy route_group lost after re-apply Up(3): name=%q err=%v", legacyName, err)
@@ -1673,5 +1677,127 @@ func TestRequestLogs_ForensicsAndMultiDimensionalFilters(t *testing.T) {
 	pByEOF, err := s.ListRequestLogs(ctx, RequestLogFilter{Query: "MID-STREAM"})
 	if err != nil || pByEOF.Total != 1 || pByEOF.Items[0].ID != "req_stream_abort_03" {
 		t.Fatalf("ListRequestLogs(q=MID-STREAM) = %+v, err=%v", pByEOF, err)
+	}
+}
+
+func TestMigration004_TwoFactorCostMultiplierAndPreserveExistingData(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+	sqlDB.SetMaxOpenConns(1)
+	if _, err := sqlDB.ExecContext(ctx, "PRAGMA foreign_keys = ON;"); err != nil {
+		t.Fatalf("PRAGMA foreign_keys: %v", err)
+	}
+
+	subFS, err := fs.Sub(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatalf("fs.Sub: %v", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, subFS)
+	if err != nil {
+		t.Fatalf("goose.NewProvider: %v", err)
+	}
+
+	if _, err := provider.UpTo(ctx, 3); err != nil {
+		t.Fatalf("UpTo(3): %v", err)
+	}
+
+	now := time.Now().UTC()
+	if _, err := sqlDB.ExecContext(ctx,
+		`INSERT INTO route_groups (id, slug, name, group_cost_multiplier, created_at, updated_at) VALUES ('grp_v3', 'v3', 'V3 Group', 2.5, ?, ?)`,
+		now, now,
+	); err != nil {
+		t.Fatalf("insert v3 route_group: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx,
+		`INSERT INTO upstreams (id, name, protocol, base_url, default_cost_multiplier, created_at, updated_at) VALUES
+		 ('up_ggwk', 'ggwk1', 'openai_chat', 'https://ggwk.example.com', 0.5, ?, ?),
+		 ('up_cc2', 'cc2', 'openai_responses', 'https://cc2.example.com', 0.14, ?, ?)`,
+		now, now, now, now,
+	); err != nil {
+		t.Fatalf("insert v3 upstreams: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx,
+		`INSERT INTO upstream_keys (id, upstream_id, name, secret_ciphertext, secret_hint, cost_multiplier_override, created_at, updated_at) VALUES
+		 ('uk_4k', 'up_ggwk', '4k', 'cipher', 'hint', 1.333334, ?, ?),
+		 ('uk_std', 'up_ggwk', 'std', 'cipher', 'hint', NULL, ?, ?),
+		 ('uk_cc2', 'up_cc2', 'cc2', 'cipher', 'hint', 0.238, ?, ?)`,
+		now, now, now, now, now, now,
+	); err != nil {
+		t.Fatalf("insert v3 upstream_keys: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx,
+		`INSERT INTO group_upstreams (group_id, upstream_id, cost_multiplier_override) VALUES ('grp_v3', 'up_ggwk', 0.9)`,
+	); err != nil {
+		t.Fatalf("insert v3 group_upstreams: %v", err)
+	}
+	if _, err := sqlDB.ExecContext(ctx,
+		`INSERT INTO group_keys (group_id, upstream_key_id, cost_multiplier_override) VALUES ('grp_v3', 'uk_4k', 1.2)`,
+	); err != nil {
+		t.Fatalf("insert v3 group_keys: %v", err)
+	}
+
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("Up(4): %v", err)
+	}
+
+	var ggwkCost, cc2Cost float64
+	if err := sqlDB.QueryRowContext(ctx, `SELECT cost_multiplier FROM upstreams WHERE id = 'up_ggwk'`).Scan(&ggwkCost); err != nil {
+		t.Fatalf("select up_ggwk cost_multiplier: %v", err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT cost_multiplier FROM upstreams WHERE id = 'up_cc2'`).Scan(&cc2Cost); err != nil {
+		t.Fatalf("select up_cc2 cost_multiplier: %v", err)
+	}
+	if math.Abs(ggwkCost-0.5) > 1e-9 || math.Abs(cc2Cost-0.14) > 1e-9 {
+		t.Fatalf("unexpected upstream cost_multipliers: ggwk=%v cc2=%v", ggwkCost, cc2Cost)
+	}
+
+	var gm4k, gmStd, gmCC2 float64
+	if err := sqlDB.QueryRowContext(ctx, `SELECT group_multiplier FROM upstream_keys WHERE id = 'uk_4k'`).Scan(&gm4k); err != nil {
+		t.Fatalf("select uk_4k group_multiplier: %v", err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT group_multiplier FROM upstream_keys WHERE id = 'uk_std'`).Scan(&gmStd); err != nil {
+		t.Fatalf("select uk_std group_multiplier: %v", err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT group_multiplier FROM upstream_keys WHERE id = 'uk_cc2'`).Scan(&gmCC2); err != nil {
+		t.Fatalf("select uk_cc2 group_multiplier: %v", err)
+	}
+	if math.Abs(ggwkCost*gm4k-1.333334) > 1e-6 || math.Abs(gmStd-1.0) > 1e-9 || math.Abs(cc2Cost*gmCC2-0.238) > 1e-6 {
+		t.Fatalf("migrated two-factor product mismatch: gm4k=%v (prod=%v) gmStd=%v gmCC2=%v (prod=%v)",
+			gm4k, ggwkCost*gm4k, gmStd, gmCC2, cc2Cost*gmCC2)
+	}
+
+	// Dropped columns must no longer exist.
+	for _, query := range []string{
+		`SELECT default_cost_multiplier FROM upstreams LIMIT 1`,
+		`SELECT cost_multiplier_override FROM upstream_keys LIMIT 1`,
+		`SELECT group_cost_multiplier FROM route_groups LIMIT 1`,
+		`SELECT cost_multiplier_override FROM group_upstreams LIMIT 1`,
+		`SELECT cost_multiplier_override FROM group_keys LIMIT 1`,
+	} {
+		if _, err := sqlDB.ExecContext(ctx, query); err == nil {
+			t.Fatalf("expected dropped column error for %q", query)
+		}
+	}
+
+	// Rollback to v3 and re-apply v4 cleanly.
+	if _, err := provider.DownTo(ctx, 3); err != nil {
+		t.Fatalf("DownTo(3): %v", err)
+	}
+	var restoredDef, restoredOv float64
+	if err := sqlDB.QueryRowContext(ctx, `SELECT default_cost_multiplier FROM upstreams WHERE id = 'up_cc2'`).Scan(&restoredDef); err != nil {
+		t.Fatalf("select restored default_cost_multiplier: %v", err)
+	}
+	if err := sqlDB.QueryRowContext(ctx, `SELECT cost_multiplier_override FROM upstream_keys WHERE id = 'uk_cc2'`).Scan(&restoredOv); err != nil {
+		t.Fatalf("select restored cost_multiplier_override: %v", err)
+	}
+	if math.Abs(restoredDef-0.14) > 1e-9 || math.Abs(restoredOv-0.238) > 1e-6 {
+		t.Fatalf("DownTo(3) restored values mismatch: def=%v ov=%v", restoredDef, restoredOv)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("re-apply Up(4): %v", err)
 	}
 }

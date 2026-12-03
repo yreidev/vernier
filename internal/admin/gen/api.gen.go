@@ -731,23 +731,21 @@ type FetchModelsPreviewResponse struct {
 
 // GroupKeyBindingInput defines model for GroupKeyBindingInput.
 type GroupKeyBindingInput struct {
-	CostMultiplierOverride *float64 `json:"costMultiplierOverride"`
-	PriorityOverride       *int     `json:"priorityOverride"`
-	UpstreamKeyId          string   `json:"upstreamKeyId"`
-	WeightOverride         *int     `json:"weightOverride"`
+	PriorityOverride *int   `json:"priorityOverride"`
+	UpstreamKeyId    string `json:"upstreamKeyId"`
+	WeightOverride   *int   `json:"weightOverride"`
 }
 
 // GroupUpstreamBindingInput defines model for GroupUpstreamBindingInput.
 type GroupUpstreamBindingInput struct {
-	CostMultiplierOverride *float64           `json:"costMultiplierOverride"`
-	HeaderDeletes          *[]string          `json:"headerDeletes,omitempty"`
-	HeaderOverrides        *map[string]string `json:"headerOverrides,omitempty"`
-	ModelRewrites          *map[string]string `json:"modelRewrites,omitempty"`
-	ParamDeletes           *[]string          `json:"paramDeletes,omitempty"`
-	ParamOverrides         *map[string]any    `json:"paramOverrides,omitempty"`
-	PriorityOverride       *int               `json:"priorityOverride"`
-	UpstreamId             string             `json:"upstreamId"`
-	WeightOverride         *int               `json:"weightOverride"`
+	HeaderDeletes    *[]string          `json:"headerDeletes,omitempty"`
+	HeaderOverrides  *map[string]string `json:"headerOverrides,omitempty"`
+	ModelRewrites    *map[string]string `json:"modelRewrites,omitempty"`
+	ParamDeletes     *[]string          `json:"paramDeletes,omitempty"`
+	ParamOverrides   *map[string]any    `json:"paramOverrides,omitempty"`
+	PriorityOverride *int               `json:"priorityOverride"`
+	UpstreamId       string             `json:"upstreamId"`
+	WeightOverride   *int               `json:"weightOverride"`
 }
 
 // HealthTier defines model for HealthTier.
@@ -1076,7 +1074,6 @@ type RouteGroupUpsertRequest struct {
 	Enabled               *bool                        `json:"enabled,omitempty"`
 	FallbackGroupIds      *[]string                    `json:"fallbackGroupIds,omitempty"`
 	FirstContentTimeoutMs *int                         `json:"firstContentTimeoutMs,omitempty"`
-	GroupCostMultiplier   *float64                     `json:"groupCostMultiplier,omitempty"`
 	HedgeEnabled          *bool                        `json:"hedgeEnabled,omitempty"`
 	KeyBindings           *[]GroupKeyBindingInput      `json:"keyBindings,omitempty"`
 	MaxSwitches           *int                         `json:"maxSwitches,omitempty"`
@@ -1103,7 +1100,6 @@ type RouteGroupView struct {
 	Enabled               bool                        `json:"enabled"`
 	FallbackGroupIds      []string                    `json:"fallbackGroupIds"`
 	FirstContentTimeoutMs int                         `json:"firstContentTimeoutMs"`
-	GroupCostMultiplier   float64                     `json:"groupCostMultiplier"`
 	HedgeEnabled          bool                        `json:"hedgeEnabled"`
 	Id                    string                      `json:"id"`
 	KeyBindings           []GroupKeyBindingInput      `json:"keyBindings"`
@@ -1200,14 +1196,16 @@ type SyncKeyRatioRequest struct {
 
 // SyncKeyRatioResponse defines model for SyncKeyRatioResponse.
 type SyncKeyRatioResponse struct {
-	CandidateGroups *[]UpstreamCandidateGroup  `json:"candidateGroups,omitempty"`
-	Key             *UpstreamKeyView           `json:"key,omitempty"`
-	KeyId           string                     `json:"keyId"`
-	Message         *string                    `json:"message,omitempty"`
-	Multiplier      *float64                   `json:"multiplier"`
-	Source          string                     `json:"source"`
-	Status          SyncKeyRatioResponseStatus `json:"status"`
-	UpstreamGroup   *string                    `json:"upstreamGroup,omitempty"`
+	CandidateGroups *[]UpstreamCandidateGroup `json:"candidateGroups,omitempty"`
+	Key             *UpstreamKeyView          `json:"key,omitempty"`
+	KeyId           string                    `json:"keyId"`
+	Message         *string                   `json:"message,omitempty"`
+
+	// Multiplier Synced upstream billing group ratio written to key.groupMultiplier without overwriting upstream.costMultiplier
+	Multiplier    *float64                   `json:"multiplier"`
+	Source        string                     `json:"source"`
+	Status        SyncKeyRatioResponseStatus `json:"status"`
+	UpstreamGroup *string                    `json:"upstreamGroup,omitempty"`
 }
 
 // SyncKeyRatioResponseStatus defines model for SyncKeyRatioResponse.Status.
@@ -1339,34 +1337,38 @@ type UpstreamCandidateGroup struct {
 
 // UpstreamKeyCreateRequest defines model for UpstreamKeyCreateRequest.
 type UpstreamKeyCreateRequest struct {
-	CostMultiplierOverride *float64      `json:"costMultiplierOverride"`
-	DisabledCapabilities   *[]Capability `json:"disabledCapabilities,omitempty"`
-	Enabled                *bool         `json:"enabled,omitempty"`
-	GroupIds               *[]string     `json:"groupIds,omitempty"`
-	MaxConcurrency         *int          `json:"maxConcurrency,omitempty"`
-	ModelAllowlist         *[]string     `json:"modelAllowlist,omitempty"`
-	ModelSyncExclusions    *[]string     `json:"modelSyncExclusions,omitempty"`
-	Name                   string        `json:"name"`
-	PriorityOverride       *int          `json:"priorityOverride"`
-	RpmLimit               *int          `json:"rpmLimit,omitempty"`
-	Secret                 string        `json:"secret"`
-	TpmLimit               *int          `json:"tpmLimit,omitempty"`
-	UpstreamGroup          *string       `json:"upstreamGroup,omitempty"`
-	WeightOverride         *int          `json:"weightOverride"`
+	DisabledCapabilities *[]Capability `json:"disabledCapabilities,omitempty"`
+	Enabled              *bool         `json:"enabled,omitempty"`
+	GroupIds             *[]string     `json:"groupIds,omitempty"`
+
+	// GroupMultiplier Key-level upstream billing group multiplier (default 1.0), multiplied by upstream.costMultiplier
+	GroupMultiplier     *float64  `json:"groupMultiplier,omitempty"`
+	MaxConcurrency      *int      `json:"maxConcurrency,omitempty"`
+	ModelAllowlist      *[]string `json:"modelAllowlist,omitempty"`
+	ModelSyncExclusions *[]string `json:"modelSyncExclusions,omitempty"`
+	Name                string    `json:"name"`
+	PriorityOverride    *int      `json:"priorityOverride"`
+	RpmLimit            *int      `json:"rpmLimit,omitempty"`
+	Secret              string    `json:"secret"`
+	TpmLimit            *int      `json:"tpmLimit,omitempty"`
+	UpstreamGroup       *string   `json:"upstreamGroup,omitempty"`
+	WeightOverride      *int      `json:"weightOverride"`
 }
 
 // UpstreamKeyUpdateRequest defines model for UpstreamKeyUpdateRequest.
 type UpstreamKeyUpdateRequest struct {
-	CostMultiplierOverride *float64      `json:"costMultiplierOverride"`
-	DisabledCapabilities   *[]Capability `json:"disabledCapabilities,omitempty"`
-	Enabled                *bool         `json:"enabled,omitempty"`
-	GroupIds               *[]string     `json:"groupIds,omitempty"`
-	MaxConcurrency         *int          `json:"maxConcurrency,omitempty"`
-	ModelAllowlist         *[]string     `json:"modelAllowlist,omitempty"`
-	ModelSyncExclusions    *[]string     `json:"modelSyncExclusions,omitempty"`
-	Name                   string        `json:"name"`
-	PriorityOverride       *int          `json:"priorityOverride"`
-	RpmLimit               *int          `json:"rpmLimit,omitempty"`
+	DisabledCapabilities *[]Capability `json:"disabledCapabilities,omitempty"`
+	Enabled              *bool         `json:"enabled,omitempty"`
+	GroupIds             *[]string     `json:"groupIds,omitempty"`
+
+	// GroupMultiplier Key-level upstream billing group multiplier, multiplied by upstream.costMultiplier
+	GroupMultiplier     *float64  `json:"groupMultiplier,omitempty"`
+	MaxConcurrency      *int      `json:"maxConcurrency,omitempty"`
+	ModelAllowlist      *[]string `json:"modelAllowlist,omitempty"`
+	ModelSyncExclusions *[]string `json:"modelSyncExclusions,omitempty"`
+	Name                string    `json:"name"`
+	PriorityOverride    *int      `json:"priorityOverride"`
+	RpmLimit            *int      `json:"rpmLimit,omitempty"`
 
 	// Secret Optional; omit or leave empty to keep existing secret
 	Secret         *string `json:"secret,omitempty"`
@@ -1377,39 +1379,44 @@ type UpstreamKeyUpdateRequest struct {
 
 // UpstreamKeyView defines model for UpstreamKeyView.
 type UpstreamKeyView struct {
-	ActiveInflight         int          `json:"activeInflight"`
-	BlockedModels          []string     `json:"blockedModels"`
-	CooldownRemainingSec   int          `json:"cooldownRemainingSec"`
-	CostMultiplierOverride *float64     `json:"costMultiplierOverride"`
-	CreatedAt              time.Time    `json:"createdAt"`
-	CurrentRpm             *int         `json:"currentRpm,omitempty"`
-	CurrentTpm             *int         `json:"currentTpm,omitempty"`
-	DisabledCapabilities   []Capability `json:"disabledCapabilities"`
-	EffectiveLimit         int          `json:"effectiveLimit"`
-	Enabled                bool         `json:"enabled"`
-	EstFailureRate         float64      `json:"estFailureRate"`
-	EstTtftMs              float64      `json:"estTtftMs"`
-	GroupIds               []string     `json:"groupIds"`
-	HealthScore            float64      `json:"healthScore"`
-	Id                     string       `json:"id"`
-	ManagedSource          string       `json:"managedSource"`
-	ManagedTokenId         *int         `json:"managedTokenId,omitempty"`
-	MaxConcurrency         int          `json:"maxConcurrency"`
-	ModelAllowlist         []string     `json:"modelAllowlist"`
-	ModelSyncExclusions    []string     `json:"modelSyncExclusions"`
-	Name                   string       `json:"name"`
-	OutlierEjected         bool         `json:"outlierEjected"`
-	PriorityOverride       *int         `json:"priorityOverride"`
-	QueuedWaiters          *int         `json:"queuedWaiters,omitempty"`
-	RatioSource            string       `json:"ratioSource"`
-	RatioSyncedAt          *time.Time   `json:"ratioSyncedAt"`
-	RpmLimit               int          `json:"rpmLimit"`
-	SecretHint             string       `json:"secretHint"`
-	Tier                   HealthTier   `json:"tier"`
-	TpmLimit               int          `json:"tpmLimit"`
-	UpstreamGroup          string       `json:"upstreamGroup"`
-	UpstreamId             string       `json:"upstreamId"`
-	WeightOverride         *int         `json:"weightOverride"`
+	ActiveInflight       int          `json:"activeInflight"`
+	BlockedModels        []string     `json:"blockedModels"`
+	CooldownRemainingSec int          `json:"cooldownRemainingSec"`
+	CreatedAt            time.Time    `json:"createdAt"`
+	CurrentRpm           *int         `json:"currentRpm,omitempty"`
+	CurrentTpm           *int         `json:"currentTpm,omitempty"`
+	DisabledCapabilities []Capability `json:"disabledCapabilities"`
+
+	// EffectiveCostMultiplier Computed supplier cost multiplier (upstream.costMultiplier * key.groupMultiplier)
+	EffectiveCostMultiplier float64  `json:"effectiveCostMultiplier"`
+	EffectiveLimit          int      `json:"effectiveLimit"`
+	Enabled                 bool     `json:"enabled"`
+	EstFailureRate          float64  `json:"estFailureRate"`
+	EstTtftMs               float64  `json:"estTtftMs"`
+	GroupIds                []string `json:"groupIds"`
+
+	// GroupMultiplier Key-level upstream billing group multiplier (default 1.0), multiplied by upstream.costMultiplier
+	GroupMultiplier     float64    `json:"groupMultiplier"`
+	HealthScore         float64    `json:"healthScore"`
+	Id                  string     `json:"id"`
+	ManagedSource       string     `json:"managedSource"`
+	ManagedTokenId      *int       `json:"managedTokenId,omitempty"`
+	MaxConcurrency      int        `json:"maxConcurrency"`
+	ModelAllowlist      []string   `json:"modelAllowlist"`
+	ModelSyncExclusions []string   `json:"modelSyncExclusions"`
+	Name                string     `json:"name"`
+	OutlierEjected      bool       `json:"outlierEjected"`
+	PriorityOverride    *int       `json:"priorityOverride"`
+	QueuedWaiters       *int       `json:"queuedWaiters,omitempty"`
+	RatioSource         string     `json:"ratioSource"`
+	RatioSyncedAt       *time.Time `json:"ratioSyncedAt"`
+	RpmLimit            int        `json:"rpmLimit"`
+	SecretHint          string     `json:"secretHint"`
+	Tier                HealthTier `json:"tier"`
+	TpmLimit            int        `json:"tpmLimit"`
+	UpstreamGroup       string     `json:"upstreamGroup"`
+	UpstreamId          string     `json:"upstreamId"`
+	WeightOverride      *int       `json:"weightOverride"`
 }
 
 // UpstreamKeysBatchRequest defines model for UpstreamKeysBatchRequest.
@@ -1460,17 +1467,19 @@ type UpstreamType string
 
 // UpstreamUpsertRequest defines model for UpstreamUpsertRequest.
 type UpstreamUpsertRequest struct {
-	AuthHeader            *string            `json:"authHeader,omitempty"`
-	BaseUrl               string             `json:"baseUrl"`
-	ClearMgmtToken        *bool              `json:"clearMgmtToken,omitempty"`
-	DefaultCostMultiplier *float64           `json:"defaultCostMultiplier,omitempty"`
-	DefaultPriority       *int               `json:"defaultPriority,omitempty"`
-	DefaultWeight         *int               `json:"defaultWeight,omitempty"`
-	DisabledCapabilities  *[]Capability      `json:"disabledCapabilities,omitempty"`
-	Enabled               *bool              `json:"enabled,omitempty"`
-	ExtraHeaders          *map[string]string `json:"extraHeaders,omitempty"`
-	HeaderDeletes         *[]string          `json:"headerDeletes,omitempty"`
-	HeaderOverrides       *map[string]string `json:"headerOverrides,omitempty"`
+	AuthHeader     *string `json:"authHeader,omitempty"`
+	BaseUrl        string  `json:"baseUrl"`
+	ClearMgmtToken *bool   `json:"clearMgmtToken,omitempty"`
+
+	// CostMultiplier Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0), multiplied with each key's groupMultiplier
+	CostMultiplier       *float64           `json:"costMultiplier,omitempty"`
+	DefaultPriority      *int               `json:"defaultPriority,omitempty"`
+	DefaultWeight        *int               `json:"defaultWeight,omitempty"`
+	DisabledCapabilities *[]Capability      `json:"disabledCapabilities,omitempty"`
+	Enabled              *bool              `json:"enabled,omitempty"`
+	ExtraHeaders         *map[string]string `json:"extraHeaders,omitempty"`
+	HeaderDeletes        *[]string          `json:"headerDeletes,omitempty"`
+	HeaderOverrides      *map[string]string `json:"headerOverrides,omitempty"`
 
 	// MgmtToken Optional New-API/Veloera system access token; omit or leave empty to keep existing token unless clearMgmtToken is true
 	MgmtToken       *string                  `json:"mgmtToken,omitempty"`
@@ -1489,33 +1498,35 @@ type UpstreamUpsertRequest struct {
 
 // UpstreamView defines model for UpstreamView.
 type UpstreamView struct {
-	AuthHeader            string                 `json:"authHeader"`
-	BaseUrl               string                 `json:"baseUrl"`
-	CreatedAt             time.Time              `json:"createdAt"`
-	DefaultCostMultiplier float64                `json:"defaultCostMultiplier"`
-	DefaultPriority       int                    `json:"defaultPriority"`
-	DefaultWeight         int                    `json:"defaultWeight"`
-	DisabledCapabilities  []Capability           `json:"disabledCapabilities"`
-	Enabled               bool                   `json:"enabled"`
-	ExtraHeaders          map[string]string      `json:"extraHeaders"`
-	HasMgmtToken          bool                   `json:"hasMgmtToken"`
-	HeaderDeletes         []string               `json:"headerDeletes"`
-	HeaderOverrides       map[string]string      `json:"headerOverrides"`
-	Id                    string                 `json:"id"`
-	Keys                  []UpstreamKeyView      `json:"keys"`
-	MgmtTokenHint         string                 `json:"mgmtTokenHint"`
-	MgmtUserId            string                 `json:"mgmtUserId"`
-	ModelAliases          map[string]string      `json:"modelAliases"`
-	Name                  string                 `json:"name"`
-	ParamDeletes          []string               `json:"paramDeletes"`
-	ParamOverrides        map[string]any         `json:"paramOverrides"`
-	ProbeModel            string                 `json:"probeModel"`
-	Protocol              Protocol               `json:"protocol"`
-	ProxyUrl              string                 `json:"proxyUrl"`
-	SupportedModels       []string               `json:"supportedModels"`
-	SyncConfig            UpstreamSyncConfigView `json:"syncConfig"`
-	UpdatedAt             time.Time              `json:"updatedAt"`
-	UpstreamType          UpstreamType           `json:"upstreamType"`
+	AuthHeader string `json:"authHeader"`
+	BaseUrl    string `json:"baseUrl"`
+
+	// CostMultiplier Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0)
+	CostMultiplier       float64                `json:"costMultiplier"`
+	CreatedAt            time.Time              `json:"createdAt"`
+	DefaultPriority      int                    `json:"defaultPriority"`
+	DefaultWeight        int                    `json:"defaultWeight"`
+	DisabledCapabilities []Capability           `json:"disabledCapabilities"`
+	Enabled              bool                   `json:"enabled"`
+	ExtraHeaders         map[string]string      `json:"extraHeaders"`
+	HasMgmtToken         bool                   `json:"hasMgmtToken"`
+	HeaderDeletes        []string               `json:"headerDeletes"`
+	HeaderOverrides      map[string]string      `json:"headerOverrides"`
+	Id                   string                 `json:"id"`
+	Keys                 []UpstreamKeyView      `json:"keys"`
+	MgmtTokenHint        string                 `json:"mgmtTokenHint"`
+	MgmtUserId           string                 `json:"mgmtUserId"`
+	ModelAliases         map[string]string      `json:"modelAliases"`
+	Name                 string                 `json:"name"`
+	ParamDeletes         []string               `json:"paramDeletes"`
+	ParamOverrides       map[string]any         `json:"paramOverrides"`
+	ProbeModel           string                 `json:"probeModel"`
+	Protocol             Protocol               `json:"protocol"`
+	ProxyUrl             string                 `json:"proxyUrl"`
+	SupportedModels      []string               `json:"supportedModels"`
+	SyncConfig           UpstreamSyncConfigView `json:"syncConfig"`
+	UpdatedAt            time.Time              `json:"updatedAt"`
+	UpstreamType         UpstreamType           `json:"upstreamType"`
 }
 
 // GroupId defines model for GroupId.

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Autocomplete, Menu, MenuItem, useFilter } from "react-aria-components";
 import { Kbd, Modal, SearchField } from "@heroui/react";
+import { apiClient, unwrapData } from "../../api/client";
+import { formatGroupDisplayLabel, STRATEGY_META } from "../../lib/format";
 import {
   ArrowUpFromLine,
   ArrowsRotateRight,
@@ -20,7 +23,7 @@ export interface CommandPaletteAction {
   id: string;
   label: string;
   description: string;
-  group: "导航" | "快捷操作";
+  group: "导航" | "路由分组" | "快捷操作";
   icon: ReactNode;
   shortcut?: string;
   onSelect: () => void;
@@ -48,6 +51,18 @@ export function CommandPalette({
   theme,
 }: CommandPaletteProps) {
   const { contains } = useFilter({ sensitivity: "base" });
+
+  const groupsQuery = useQuery({
+    queryKey: ["groups"],
+    queryFn: async () => {
+      const res = await apiClient.GET("/groups");
+      return unwrapData(res);
+    },
+    enabled: isOpen,
+    staleTime: 30_000,
+  });
+
+  const routeGroups = groupsQuery.data?.items ?? [];
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -170,6 +185,14 @@ export function CommandPalette({
         icon: <ArrowsRotateRight className="size-4 text-muted" />,
         onSelect: onRefreshAll,
       },
+      ...routeGroups.map<CommandPaletteAction>((g) => ({
+        id: `group-${g.id}`,
+        label: formatGroupDisplayLabel(g.name, g.slug),
+        description: `直达分组配置 · ${STRATEGY_META[g.routingStrategy]?.label ?? g.routingStrategy} · ${g.effectiveKeyCount ?? 0} 把密钥${g.enabled ? "" : " · 已停用"}`,
+        group: "路由分组",
+        icon: <Layers className="size-4 text-accent" />,
+        onSelect: () => onNavigate(`/groups?group=${encodeURIComponent(g.slug)}`),
+      })),
     ],
     [
       onNavigate,
@@ -177,6 +200,7 @@ export function CommandPalette({
       onOpenVersionModal,
       onRefreshAll,
       onToggleTheme,
+      routeGroups,
       theme,
     ],
   );

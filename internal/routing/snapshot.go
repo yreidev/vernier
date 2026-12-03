@@ -504,7 +504,7 @@ func (s *Snapshot) CountEffectiveGroupKeys(groupID string) int {
 //   - enforces key-level group isolation (explicitKeyBindings / K.GroupIDs vs untagged channel inheritance)
 //   - applies model rewrites/aliases (Binding ModelRewrites > Upstream ModelAliases; exact > doublestar wildcard)
 //   - enforces Upstream.SupportedModels and UpstreamKey.ModelAllowlist
-//   - computes effective Priority/Weight/CostMultiplier (GroupKeyBinding > Key > GroupUpstreamBinding > Upstream default; multiplied by GroupCostMultiplier)
+//   - computes effective Priority/Weight (GroupKeyBinding > Key > GroupUpstreamBinding > Upstream default) and CostMultiplier (Upstream.CostMultiplier * Key.GroupMultiplier)
 //   - sets IsPassthrough = (inbound == upstream.Protocol) and attaches MatchPrice
 func (m *Manager) ResolveCandidates(group *domain.RouteGroup, requestedModel string, inbound domain.Protocol) []domain.Candidate {
 	snap := m.snap.Load()
@@ -521,11 +521,6 @@ func (m *Manager) ResolveCandidates(group *domain.RouteGroup, requestedModel str
 
 	explicitKeyBindings := buildExplicitKeyBindings(group)
 	upstreamBindings := buildUpstreamBindings(group)
-
-	groupMult := 1.0
-	if group.GroupCostMultiplier > 0 {
-		groupMult = group.GroupCostMultiplier
-	}
 
 	orderedUpstreams := snap.orderedCandidateUpstreams(group)
 	var passthrough []domain.Candidate
@@ -622,20 +617,7 @@ func (m *Manager) ResolveCandidates(group *domain.RouteGroup, requestedModel str
 				weight = 1
 			}
 
-			baseMult := u.DefaultCostMultiplier
-			if hasUpBinding && upBinding.CostMultiplierOverride != nil {
-				baseMult = *upBinding.CostMultiplierOverride
-			}
-			if k.CostMultiplierOverride != nil {
-				baseMult = *k.CostMultiplierOverride
-			}
-			if hasKeyBinding && kb.CostMultiplierOverride != nil {
-				baseMult = *kb.CostMultiplierOverride
-			}
-			if baseMult <= 0 {
-				baseMult = 1.0
-			}
-			costMult := baseMult * groupMult
+			costMult := domain.EffectiveKeyCostMultiplier(u, k)
 
 			paramOverrides, paramDeletes, headerOverrides, headerDeletes := mergeCandidateOverrides(u, upBinding, hasUpBinding)
 
@@ -1161,10 +1143,6 @@ func cloneRouteGroup(g domain.RouteGroup) *domain.RouteGroup {
 			v := *b.WeightOverride
 			bc.WeightOverride = &v
 		}
-		if b.CostMultiplierOverride != nil {
-			v := *b.CostMultiplierOverride
-			bc.CostMultiplierOverride = &v
-		}
 		if len(b.ModelRewrites) > 0 {
 			bc.ModelRewrites = cloneStringMap(b.ModelRewrites)
 		} else {
@@ -1202,10 +1180,6 @@ func cloneRouteGroup(g domain.RouteGroup) *domain.RouteGroup {
 		if kb.WeightOverride != nil {
 			v := *kb.WeightOverride
 			kbc.WeightOverride = &v
-		}
-		if kb.CostMultiplierOverride != nil {
-			v := *kb.CostMultiplierOverride
-			kbc.CostMultiplierOverride = &v
 		}
 		cp.KeyBindings[i] = kbc
 	}
@@ -1268,10 +1242,6 @@ func cloneUpstream(u domain.Upstream) *domain.Upstream {
 		if k.WeightOverride != nil {
 			v := *k.WeightOverride
 			kc.WeightOverride = &v
-		}
-		if k.CostMultiplierOverride != nil {
-			v := *k.CostMultiplierOverride
-			kc.CostMultiplierOverride = &v
 		}
 		if len(k.ModelAllowlist) > 0 {
 			kc.ModelAllowlist = append([]string(nil), k.ModelAllowlist...)

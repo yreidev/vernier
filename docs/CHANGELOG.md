@@ -5,6 +5,21 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.3] - 2026-12-03
+
+重构双因子真实进货成本倍率模型，并全面升级大规模多路由分组控制台扩展性。
+
+### 核心调度与数据模型
+- **双因子真实进货成本模型（ADR-009）**：将原 5 处层级混杂的倍率字段统一收敛为唯一正交乘积公式 `EffectiveCostMultiplier = Upstream.CostMultiplier × UpstreamKey.GroupMultiplier`，渠道充值折扣与密钥所属上游分组倍率彻底解耦。
+- **单向比率同步保真**：`SyncKeyRatio` 与 New-API 托管分组同步仅更新密钥的 `upstream_keys.group_multiplier`，不再覆盖所属渠道的统一充值折扣/汇率系数。
+- **精简路由分组职责**：端到端移除 `route_groups.group_cost_multiplier`、`group_upstreams.cost_multiplier_override` 与 `group_keys.cost_multiplier_override`，并在 `UpstreamKeyView` 新增只读计算字段 `effectiveCostMultiplier`。
+- **双栈无损迁移**：新增 `004_two_factor_cost_multiplier.sql`（兼容 SQLite 3.35+ 与 PostgreSQL），升级时自动按旧规则保留存量密钥实际有效成本倍率不变。
+
+### 控制台与多分组体验
+- **路由分组双栏 Master-Detail 布局**：`/groups` 移除易溢出的单行横向 Tab，桌面端升级为吸顶可搜索/可按策略筛选的左侧分组目录与右侧详情工作区（窄屏降级为可搜索下拉选择器），支持 `?group=<slug>` 直达并接入 `⌘K` 命令面板检索直达。
+- **大规模多分组选择器**：新增统一可搜索、已选摘要置顶、限高纵向滚动的 `GroupMultiSelectField` 组件，接入上游单密钥编辑、批量设置所属分组及下游访问密钥分组限制弹窗，轻松承载 50～100+ 路由分组。
+- **拓扑筛选与显示细节优化**：`/topology` 将横向全铺分组 Tab 升级为「搜索 + 下拉 + 仅看活跃流转」工具栏；全站分组名称与 `slug` 一致时不再重复渲染冗余括号；修复倍率 `NumberField` 精确小数输入被 `step` 取整的问题并增加公式实时预览。
+
 ## [0.1.0-beta.2] - 2026-12-03
 
 优化双通道发版策略与在线自更新检测准确性。

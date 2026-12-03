@@ -190,30 +190,47 @@ export const HEALTH_TIER_META: Record<
 
 export const STRATEGY_META: Record<
   RoutingStrategy,
-  { label: string; badge?: string; mode: "auto" | "manual"; summary: string }
+  { label: string; short: string; badge?: string; mode: "auto" | "manual"; summary: string }
 > = {
   auto_cost: {
     label: "价格优先",
+    short: "价格",
     badge: "推荐",
     mode: "auto",
     summary: "基于动态价格预测能力，综合缓存率、成本倍率等因素提供动态路由决策。",
   },
   auto_success: {
     label: "成功率优先",
+    short: "可靠",
     mode: "auto",
     summary: "优先使用失败最少的密钥。",
   },
   auto_speed: {
     label: "首字速度优先",
+    short: "极速",
     mode: "auto",
     summary: "优先使用响应最快的密钥，同时兼顾可靠性。",
   },
   manual: {
     label: "手动",
+    short: "手动",
     mode: "manual",
     summary: "按密钥自己的优先级依次尝试；同一优先级内按权重比例随机挑选。",
   },
 };
+
+export function formatGroupDisplayLabel(name: string, slug?: string): string {
+  const n = name.trim();
+  const s = (slug ?? "").trim();
+  if (!n) return s;
+  if (!s || n === s) return n;
+  return `${n} (${s})`;
+}
+
+export function formatMultiplierCompact(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "1";
+  return String(Number(value.toFixed(4)));
+}
 
 export function isAutoStrategy(strategy: RoutingStrategy): boolean {
   return strategy !== "manual";
