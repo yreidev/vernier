@@ -1,0 +1,460 @@
+name: CI & Release
+
+on:
+  workflow_call:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Typecheck frontend
+        run: pnpm --dir web run typecheck
+
+      - name: Run frontend unit tests
+        run: pnpm --dir web exec vitest run --maxWorkers=2
+
+      - name: Build frontend bundle
+        run: pnpm --dir web run build
+
+      - name: Upload web dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vernier-web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-go:
+    name: Verify Go & Release Policy
+    needs: [web]
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download embedded web dist
+        uses: actions/download-artifact@v4
+        with:
+          name: vernier-web-dist
+          path: internal/webembed/dist
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js for release script tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Extract and validate version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=""
+          if [[ -f internal/release/version.go ]]; then
+            VERSION="$(sed -n 's/.*DefaultVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/release/version.go | head -n 1)"
+          fi
+          if [[ -z "$VERSION" && -f cmd/vernier/main.go ]]; then
+            VERSION="$(sed -n 's/^var[[:space:]][[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' cmd/vernier/main.go | head -n 1)"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Error: failed to extract valid SemVer version (got '${VERSION}')" >&2
+            exit 1
+          fi
+          echo "Detected version: ${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Assert CHANGELOG contains version entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          if ! grep -qF "## [${VERSION}]" docs/CHANGELOG.md; then
+            echo "Error: docs/CHANGELOG.md is missing section '## [${VERSION}]'" >&2
+            exit 1
+          fi
+
+      - name: Validate release scripts and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .github/scripts/*.sh scripts/install-linux.sh
+          node --test .github/scripts/*.test.mjs
+
+      - name: Check gofmt
+        shell: bash
+        run: |
+          set -euo pipefail
+          UNFORMATTED="$(gofmt -l .)"
+          if [[ -n "$UNFORMATTED" ]]; then
+            echo "Error: the following Go files are not formatted with gofmt:" >&2
+            echo "$UNFORMATTED" >&2
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go test suite with race detector
+        run: go test -race -count=1 ./...
+
+  build-binaries:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: [web, verify-go]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+            archive: zip
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download embedded web dist
+        uses: actions/download-artifact@v4
+        with:
+          name: vernier-web-dist
+          path: internal/webembed/dist
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binary and run embedded assertions
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-go.outputs.version }}
+          REPO_SLUG: ${{ github.repository }}
+          GOOS_TARGET: ${{ matrix.goos }}
+          GOARCH_TARGET: ${{ matrix.goarch }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          BIN="vernier${EXT}"
+          CGO_ENABLED=0 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" \
+            go build -trimpath -buildvcs=false \
+            -ldflags "-s -w -X main.version=${VERSION} -X main.repoSlug=${REPO_SLUG}" \
+            -o "${BIN}" ./cmd/vernier
+
+          # Binary assertion 1: embedded CHANGELOG matches build version
+          if ! grep -qaF "## [${VERSION}]" "${BIN}"; then
+            echo "Assertion failed: binary ${BIN} does not contain embedded CHANGELOG section '## [${VERSION}]'" >&2
+            exit 1
+          fi
+
+          # Binary assertion 2: embedded SPA frontend assets are present and non-empty
+          if ! grep -qa 'assets/' "${BIN}"; then
+            echo "Assertion failed: binary ${BIN} does not contain embedded SPA frontend 'assets/'" >&2
+            exit 1
+          fi
+
+      - name: Package release archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-go.outputs.version }}
+          GOOS_TARGET: ${{ matrix.goos }}
+          GOARCH_TARGET: ${{ matrix.goarch }}
+          EXT: ${{ matrix.ext }}
+          ARCHIVE_FMT: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          BIN="vernier${EXT}"
+          ARCHIVE_NAME="vernier-v${VERSION}-${GOOS_TARGET}-${GOARCH_TARGET}.${ARCHIVE_FMT}"
+          STAGE_DIR="pkg-stage"
+          rm -rf "${STAGE_DIR}" dist
+          mkdir -p "${STAGE_DIR}/docs" dist
+
+          cp "${BIN}" "${STAGE_DIR}/${BIN}"
+          cp README.md "${STAGE_DIR}/README.md"
+          cp docs/CHANGELOG.md "${STAGE_DIR}/docs/CHANGELOG.md"
+          cp docs/deployment.md "${STAGE_DIR}/docs/deployment.md"
+
+          FILES=("${BIN}" "README.md" "docs/CHANGELOG.md" "docs/deployment.md")
+          if [[ -f LICENSE ]]; then
+            cp LICENSE "${STAGE_DIR}/LICENSE"
+            FILES+=("LICENSE")
+          fi
+
+          if [[ "${ARCHIVE_FMT}" == "tar.gz" ]]; then
+            tar -C "${STAGE_DIR}" -czf "dist/${ARCHIVE_NAME}" "${FILES[@]}"
+          else
+            (cd "${STAGE_DIR}" && zip -rq "../dist/${ARCHIVE_NAME}" "${FILES[@]}")
+          fi
+
+      - name: Upload packaged binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vernier-v${{ needs.verify-go.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/vernier-v${{ needs.verify-go.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 1
+
+  docker-check:
+    name: Docker Build Check
+    if: github.event_name != 'push'
+    needs: [build-binaries, verify-go]
+    uses: ./.github/workflows/docker-ghcr.yml
+    with:
+      version: ${{ needs.verify-go.outputs.version }}
+
+  docker-publish:
+    name: Docker Publish (GHCR)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build-binaries, verify-go]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-ghcr.yml
+    with:
+      version: ${{ needs.verify-go.outputs.version }}
+
+  release:
+    name: Publish Versioned Release
+    needs: [build-binaries, verify-go, docker-publish]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Evaluate release policy
+        id: policy
+        shell: bash
+        run: ./.github/scripts/release-policy.sh "${{ needs.verify-go.outputs.version }}"
+
+      - name: Download release binary archives
+        if: steps.policy.outputs.versioned == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vernier-v*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate checksums and release notes
+        if: steps.policy.outputs.versioned == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-go.outputs.version }}
+          PRERELEASE: ${{ steps.policy.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            sha256sum *.tar.gz *.zip > checksums.txt
+            cat checksums.txt
+          )
+
+          IMAGE_REPO="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          TAG="v${VERSION}"
+
+          awk -v ver="## [${VERSION}]" '
+            index($0, ver) == 1 && (substr($0, length(ver) + 1, 1) == "" || substr($0, length(ver) + 1, 1) == " ") {
+              in_section = 1
+            }
+            in_section && index($0, "## [") == 1 && index($0, ver) != 1 {
+              exit
+            }
+            in_section { print }
+          ' docs/CHANGELOG.md > notes.md
+
+          if [[ ! -s notes.md ]]; then
+            echo "Error: failed to extract changelog notes for ${VERSION}" >&2
+            exit 1
+          fi
+
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            {
+              echo ""
+              echo "> **预发布版本（Pre-release）**：本版本仅推送至 \`prerelease\` 通道及精确标签，不影响 \`stable\` / \`latest\` 正式版用户。"
+            } >> notes.md
+          fi
+
+          PREV_TAG=""
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            PREV_TAG="$(git tag --merged HEAD --sort=-v:refname 'v*' | grep -vxF "${TAG}" | head -n 1 || true)"
+          else
+            PREV_TAG="$(git tag --merged HEAD --sort=-v:refname 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "${TAG}" | head -n 1 || true)"
+          fi
+
+          {
+            echo ""
+            echo "### Docker 镜像"
+            echo '```bash'
+            echo "docker pull ghcr.io/${IMAGE_REPO}:${VERSION}"
+            echo '```'
+            echo ""
+            echo "### SHA-256 校验"
+            echo '```bash'
+            echo "sha256sum -c checksums.txt --ignore-missing"
+            echo '```'
+            if [[ -n "${PREV_TAG}" ]]; then
+              echo ""
+              echo "**完整变更对比**：https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
+            else
+              echo ""
+              echo "**提交记录**：https://github.com/${REPO}/commits/${TAG}"
+            fi
+          } >> notes.md
+
+      - name: Publish versioned GitHub Release
+        if: steps.policy.outputs.versioned == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./.github/scripts/publish-version.sh \
+            "${{ needs.verify-go.outputs.version }}" \
+            "${{ steps.policy.outputs.prerelease }}" \
+            "${{ steps.policy.outputs.rolling }}"
+
+  rolling:
+    name: Update Rolling Latest Release
+    needs: [release, verify-go]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(needs.verify-go.outputs.version, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Evaluate release policy
+        id: policy
+        shell: bash
+        run: ./.github/scripts/release-policy.sh "${{ needs.verify-go.outputs.version }}"
+
+      - name: Download release binary archives
+        if: steps.policy.outputs.rolling == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vernier-v*
+          merge-multiple: true
+          path: dist-raw
+
+      - name: Prepare rolling archives and checksums
+        if: steps.policy.outputs.rolling == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-go.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf dist-rolling
+          mkdir -p dist-rolling
+          shopt -s nullglob
+          ARCHIVES=(dist-raw/vernier-v"${VERSION}"-*)
+          if [[ ${#ARCHIVES[@]} -eq 0 ]]; then
+            echo "Error: no vernier-v${VERSION}-* archives found in dist-raw/" >&2
+            exit 1
+          fi
+          for f in "${ARCHIVES[@]}"; do
+            base="$(basename "$f")"
+            target="${base/vernier-v${VERSION}-/vernier-}"
+            cp "$f" "dist-rolling/${target}"
+          done
+          (
+            cd dist-rolling
+            sha256sum *.tar.gz *.zip > checksums.txt
+            cat checksums.txt
+          )
+
+      - name: Force-update latest tag and rolling Release
+        if: steps.policy.outputs.rolling == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.verify-go.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          IMAGE_REPO="$(printf '%s' "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+
+          git tag -f latest HEAD
+          git push origin refs/tags/latest --force
+
+          cat <<EOF > latest-notes.md
+          本滚动发布（Rolling Release）始终指向 \`main\` 分支最新稳定构建（当前版本：\`v${VERSION}\`，提交：\`${SHORT_SHA}\`），用于提供固定下载链接（如 \`releases/download/latest/vernier-linux-amd64.tar.gz\`）。
+
+          - 正式版本发布页：https://github.com/${REPO}/releases/tag/v${VERSION}
+          - Docker 镜像：\`docker pull ghcr.io/${IMAGE_REPO}:latest\`
+
+          ### SHA-256 校验
+          \`\`\`bash
+          sha256sum -c checksums.txt --ignore-missing
+          \`\`\`
+          EOF
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest dist-rolling/* --clobber
+            gh release edit latest \
+              --title "Vernier Latest (v${VERSION})" \
+              --notes-file latest-notes.md \
+              --prerelease=false \
+              --latest=false
+          else
+            gh release create latest dist-rolling/* \
+              --target "${GITHUB_SHA}" \
+              --title "Vernier Latest (v${VERSION})" \
+              --notes-file latest-notes.md \
+              --prerelease=false \
+              --latest=false
+          fi

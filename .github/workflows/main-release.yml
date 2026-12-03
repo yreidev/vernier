@@ -1,0 +1,17 @@
+name: Main Release
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: vernier-publications
+  cancel-in-progress: false
+
+jobs:
+  ci-release:
+    uses: ./.github/workflows/ci-release.yml
+    permissions:
+      contents: write
+      packages: write

@@ -1,0 +1,622 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+@import "@fontsource-variable/inter";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+}
+
+@theme inline static {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-tertiary: var(--surface-tertiary);
+  --color-overlay: var(--overlay);
+  --color-muted: var(--muted);
+  --color-default: var(--default);
+  --color-default-hover: var(--default-hover);
+  --color-default-foreground: var(--default-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-border: var(--border);
+  --color-separator: var(--separator);
+  --color-focus: var(--focus);
+}
+
+:root {
+  --console-sidebar-width: 248px;
+  --console-sidebar-collapsed: 68px;
+  --console-header-height: 56px;
+  --console-edge: rgb(0 0 0 / 0.08);
+  --console-risky: oklch(0.705 0.19 46);
+  --console-risky-soft: color-mix(in oklab, var(--console-risky) 15%, transparent);
+  --console-chart-1: var(--accent);
+  --console-chart-2: var(--success);
+  --console-chart-3: var(--warning);
+  --console-chart-4: var(--danger);
+  --tooltip-delay: 400ms;
+  --tooltip-close-delay: 150ms;
+}
+
+.dark,
+[data-theme="dark"] {
+  --console-edge: rgb(255 255 255 / 0.1);
+  --console-risky: oklch(0.75 0.17 48);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100svh;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .console-shell {
+    display: flex;
+    width: 100%;
+    min-height: 100svh;
+    background-color: var(--background);
+    overflow-x: clip;
+  }
+
+  .drawer__dialog.drawer-dialog--wide {
+    width: min(96vw, 1020px) !important;
+    max-width: 96vw !important;
+  }
+
+  .drawer__dialog.drawer-dialog--lg {
+    width: min(94vw, 760px) !important;
+    max-width: 94vw !important;
+  }
+
+  .drawer__dialog.drawer-dialog--md {
+    width: min(94vw, 540px) !important;
+    max-width: 94vw !important;
+  }
+
+  .drawer__dialog.drawer-dialog--nav {
+    width: min(85vw, 280px) !important;
+    max-width: 85vw !important;
+  }
+
+  .console-sidebar {
+    position: sticky;
+    top: 0;
+    flex-direction: column;
+    flex-shrink: 0;
+    height: 100svh;
+    background-color: var(--surface);
+    box-shadow: inset -1px 0 0 var(--console-edge);
+    z-index: 30;
+    overflow: hidden;
+  }
+
+  .console-sidebar__header {
+    display: flex;
+    align-items: center;
+    height: var(--console-header-height);
+    padding: 0 14px;
+    border-bottom: 1px solid var(--console-edge);
+    flex-shrink: 0;
+  }
+
+  .console-sidebar__content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: 12px 10px;
+  }
+
+  .console-sidebar__footer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-top: 1px solid var(--console-edge);
+    flex-shrink: 0;
+  }
+
+  .console-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    outline: none;
+  }
+
+  .console-nav__item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    color: var(--foreground);
+    outline: none;
+    cursor: var(--cursor-interactive);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .console-nav__item[aria-level="2"] + .console-nav__item[aria-level="2"] {
+    margin-top: -2px;
+  }
+
+  .console-nav__item[aria-level="2"]::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    bottom: -1px;
+    left: 10px;
+    width: 1px;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    pointer-events: none;
+  }
+
+  .console-nav__content {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: calc(var(--radius) * 1.5);
+    overflow: hidden;
+    transition: background-color 150ms cubic-bezier(0.25, 0.46, 0.45, 0.94), color 150ms ease;
+  }
+
+  .console-nav__item[aria-level="2"] .console-nav__content {
+    width: calc(100% - 16px);
+    margin-inline-start: 16px;
+  }
+
+  @media (hover: hover) {
+    .console-nav__item[data-hovered] .console-nav__content,
+    .console-nav__item:hover .console-nav__content {
+      background-color: var(--default);
+    }
+  }
+
+  .console-nav__item.is-current .console-nav__content {
+    background-color: color-mix(in oklab, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+
+  .console-nav__item[data-focus-visible] .console-nav__content {
+    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--focus);
+  }
+
+  .console-nav__icon {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    color: var(--muted);
+    transition: color 150ms ease;
+  }
+
+  .console-nav__icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .console-nav__item.is-current .console-nav__icon {
+    color: var(--accent);
+  }
+
+  .console-nav__label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+
+  .tabs__tab,
+  .table__column,
+  table th {
+    white-space: nowrap;
+  }
+
+  /* Lock Modal, AlertDialog, and Drawer overlays to live 100dvh viewport so
+   * stale --visual-viewport-height after window/split-pane resize can never
+   * push dialogs off-center. */
+  .modal__backdrop,
+  .alert-dialog__backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  .modal__container,
+  .alert-dialog__container {
+    width: 100% !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin-inline: auto !important;
+  }
+
+  .modal__dialog,
+  .alert-dialog__dialog {
+    margin-block: auto !important;
+    margin-inline: auto !important;
+    max-height: calc(100dvh - 2rem) !important;
+  }
+
+  .drawer__backdrop,
+  .drawer__content {
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+  }
+
+  .switch__content {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .console-nav__label-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .console-nav__item.is-current .console-nav__label {
+    font-weight: 550;
+  }
+
+  .console-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: var(--console-header-height);
+    padding: 0 20px;
+    background-color: color-mix(in oklab, var(--background) 85%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--console-edge);
+  }
+
+  .metric-card {
+    border-radius: calc(var(--radius) * 2);
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .metric-card__icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: calc(var(--radius) * 1.25);
+    flex-shrink: 0;
+  }
+
+  .metric-card__icon--accent {
+    background-color: color-mix(in oklab, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+
+  .metric-card__icon--success {
+    background-color: color-mix(in oklab, var(--success) 14%, transparent);
+    color: var(--success);
+  }
+
+  .metric-card__icon--warning {
+    background-color: color-mix(in oklab, var(--warning) 16%, transparent);
+    color: var(--warning);
+  }
+
+  .metric-card__icon--danger {
+    background-color: color-mix(in oklab, var(--danger) 14%, transparent);
+    color: var(--danger);
+  }
+
+  .telemetry-tooltip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 168px;
+    padding: 10px 12px;
+    border-radius: calc(var(--radius) * 1.5);
+    background-color: var(--overlay);
+    border: 1px solid var(--separator);
+    box-shadow: var(--overlay-shadow);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .strategy-panel {
+    border-radius: calc(var(--radius) * 2);
+    border: 1.5px solid var(--border);
+    background-color: var(--surface);
+    padding: 16px;
+    transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+  }
+
+  .strategy-panel--active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent), var(--surface-shadow);
+    background-color: color-mix(in oklab, var(--accent) 3%, var(--surface));
+  }
+
+  .strategy-subcard {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: calc(var(--radius) * 1.5);
+    border: 1.5px solid var(--border);
+    background-color: var(--surface);
+    text-align: left;
+    cursor: var(--cursor-interactive);
+    outline: none;
+    transition: border-color 160ms ease, background-color 160ms ease, transform 160ms cubic-bezier(0.25, 0.46, 0.45, 0.94), box-shadow 160ms ease;
+  }
+
+  @media (hover: hover) {
+    .strategy-subcard:hover {
+      border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+      background-color: color-mix(in oklab, var(--accent) 3%, var(--surface));
+    }
+  }
+
+  .strategy-subcard:active {
+    transform: scale(0.99);
+  }
+
+  .strategy-subcard:focus-visible {
+    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--focus);
+  }
+
+  .strategy-subcard--selected {
+    border-color: var(--accent);
+    background-color: color-mix(in oklab, var(--accent) 7%, var(--surface));
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
+  }
+
+  .strategy-radio-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    border: 1.5px solid var(--border);
+    background-color: var(--surface);
+    flex-shrink: 0;
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .strategy-radio-dot--selected {
+    border-color: var(--accent);
+    background-color: var(--accent);
+  }
+
+  .strategy-radio-dot--selected::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background-color: var(--accent-foreground);
+  }
+
+  .chip-risky {
+    background-color: var(--console-risky-soft);
+    color: var(--console-risky);
+  }
+
+  .floating-action-bar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 24px;
+    z-index: 45;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  .floating-action-bar__inner {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: calc(var(--radius) * 3);
+    background-color: var(--overlay);
+    border: 1px solid var(--separator);
+    box-shadow: var(--overlay-shadow);
+  }
+
+  .cmd-palette-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: calc(var(--radius) * 1.25);
+    font-size: 0.875rem;
+    color: var(--foreground);
+    cursor: var(--cursor-interactive);
+    outline: none;
+    user-select: none;
+    transition: background-color 120ms ease;
+  }
+
+  .cmd-palette-item[data-focused="true"],
+  .cmd-palette-item[data-hovered="true"],
+  .cmd-palette-item:hover {
+    background-color: var(--default);
+  }
+
+  .cmd-palette-item[data-pressed="true"] {
+    background-color: var(--default-hover);
+  }
+
+  .attempt-timeline {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-left: 24px;
+  }
+
+  .attempt-timeline::before {
+    content: "";
+    position: absolute;
+    left: 7px;
+    top: 10px;
+    bottom: 10px;
+    width: 2px;
+    background-color: var(--separator);
+  }
+
+  .attempt-timeline__node {
+    position: absolute;
+    left: -24px;
+    top: 14px;
+    width: 16px;
+    height: 16px;
+    border-radius: 9999px;
+    border: 2px solid var(--surface);
+  }
+
+  .chip {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .toast-region {
+    --toast-width: min(calc(100vw - 2rem), 400px);
+    width: min(calc(100vw - 2rem), 400px) !important;
+    max-width: calc(100vw - 2rem) !important;
+  }
+
+  .toast {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .toast__content {
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .toast__title,
+  .toast__description {
+    width: 100%;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .toast__description {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.45;
+    margin-top: 2px;
+  }
+
+  .unsaved-bar-floating {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 46;
+    pointer-events: auto;
+    max-width: min(calc(100vw - 32px), 560px);
+    border-radius: calc(var(--radius) * 2.5);
+    background-color: color-mix(in oklab, var(--overlay) 88%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in oklab, var(--warning) 45%, var(--separator));
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.14), 0 0 0 1px color-mix(in oklab, var(--warning) 18%, transparent);
+  }
+
+  @keyframes vernier-flow-dash {
+    0% {
+      stroke-dashoffset: 36;
+    }
+    100% {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .routing-flow-line--active {
+    stroke-dasharray: 6 12;
+    animation: vernier-flow-dash 1.15s linear infinite;
+  }
+
+  @keyframes vernier-live-ping {
+    0% {
+      transform: scale(1);
+      opacity: 0.75;
+    }
+    75%,
+    100% {
+      transform: scale(2.1);
+      opacity: 0;
+    }
+  }
+
+  .live-pulse-ring {
+    animation: vernier-live-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-nav__content,
+  .console-nav__icon,
+  .metric-card,
+  .strategy-panel,
+  .strategy-subcard,
+  .strategy-radio-dot,
+  .cmd-palette-item,
+  .routing-flow-line--active,
+  .live-pulse-ring {
+    transition: none !important;
+    animation: none !important;
+  }
+}

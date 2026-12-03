@@ -1,0 +1,11 @@
+bin/
+data/
+*.db
+*.db-shm
+*.db-wal
+web/node_modules/
+web/dist/
+internal/webembed/dist/*
+!internal/webembed/dist/.gitkeep
+docs/research/
+.env

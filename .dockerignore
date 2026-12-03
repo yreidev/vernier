@@ -1,0 +1,13 @@
+.git
+.gitignore
+bin/
+data/
+web/node_modules
+web/dist
+internal/webembed/dist/*
+docs/research
+*.db*
+.env
+.env.*
+.DS_Store
+*.log

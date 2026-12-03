@@ -1,0 +1,3214 @@
+openapi: "3.0.3"
+info:
+  title: Vernier Admin & Diagnostics API
+  version: "1.1.0"
+  description: Single Source of Truth for Vernier management console and diagnostic endpoints.
+servers:
+  - url: /api/admin
+paths:
+  /auth/status:
+    get:
+      operationId: getAuthStatus
+      tags: [auth]
+      responses:
+        "200":
+          description: Auth session status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthStatusResponse"
+  /auth/login:
+    post:
+      operationId: loginAdmin
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthStatusResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+  /auth/logout:
+    post:
+      operationId: logoutAdmin
+      tags: [auth]
+      responses:
+        "204":
+          description: Logged out
+
+  /overview:
+    get:
+      operationId: getOverview
+      tags: [overview]
+      parameters:
+        - name: windowMinutes
+          in: query
+          schema:
+            type: integer
+            default: 60
+            minimum: 5
+            maximum: 1440
+      responses:
+        "200":
+          description: Real-time telemetry overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverviewResponse"
+
+  /upstreams:
+    get:
+      operationId: listUpstreams
+      tags: [upstreams]
+      responses:
+        "200":
+          description: Upstreams with their keys and live runtime stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamListResponse"
+    post:
+      operationId: createUpstream
+      tags: [upstreams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamUpsertRequest"
+      responses:
+        "201":
+          description: Created upstream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamView"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/{upstreamId}:
+    put:
+      operationId: updateUpstream
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamUpsertRequest"
+      responses:
+        "200":
+          description: Updated upstream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamView"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      operationId: deleteUpstream
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      responses:
+        "204":
+          description: Deleted upstream
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/fetch-models:
+    post:
+      operationId: fetchModelsPreview
+      tags: [upstreams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FetchModelsPreviewRequest"
+      responses:
+        "200":
+          description: Non-destructive model list preview from upstream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FetchModelsPreviewResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/{upstreamId}/sync-models:
+    post:
+      operationId: syncUpstreamModels
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      responses:
+        "200":
+          description: Synced models from upstream /v1/models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncModelsResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/{upstreamId}/sync-ratios:
+    post:
+      operationId: syncUpstreamAllRatios
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      responses:
+        "200":
+          description: Probed and synced cost multipliers for all keys in upstream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncUpstreamRatiosResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/{upstreamId}/newapi/preview:
+    post:
+      operationId: previewNewApiGroups
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewApiPreviewRequest"
+      responses:
+        "200":
+          description: Preview available New-API / Veloera groups, ratios, and models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewApiPreviewResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/{upstreamId}/newapi/sync:
+    post:
+      operationId: syncNewApiGroups
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewApiSyncRequest"
+      responses:
+        "200":
+          description: Synced managed New-API group keys, multipliers, models, and local group bindings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NewApiSyncResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstreams/{upstreamId}/keys:
+    post:
+      operationId: createUpstreamKey
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamKeyCreateRequest"
+      responses:
+        "201":
+          description: Created upstream key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamKeyView"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstream-keys/batch:
+    post:
+      operationId: batchUpdateUpstreamKeys
+      tags: [upstreams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamKeysBatchRequest"
+      responses:
+        "200":
+          description: Batch operation applied to upstream keys
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamKeysBatchResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstream-keys/{keyId}:
+    put:
+      operationId: updateUpstreamKey
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpstreamKeyUpdateRequest"
+      responses:
+        "200":
+          description: Updated upstream key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamKeyView"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      operationId: deleteUpstreamKey
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "204":
+          description: Deleted upstream key
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstream-keys/{keyId}/reset-health:
+    post:
+      operationId: resetUpstreamKeyHealth
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "200":
+          description: Reset cooldown, outlier, and model blocks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamKeyView"
+
+  /upstream-keys/{keyId}/sync-ratio:
+    post:
+      operationId: syncUpstreamKeyRatio
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncKeyRatioRequest"
+      responses:
+        "200":
+          description: Probed and synced upstream group and cost multiplier for key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncKeyRatioResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstream-keys/{keyId}/probe:
+    post:
+      operationId: probeUpstreamKey
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProbeKeyRequest"
+      responses:
+        "200":
+          description: Active probe result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeKeyResponse"
+
+  /groups:
+    get:
+      operationId: listRouteGroups
+      tags: [groups]
+      responses:
+        "200":
+          description: Route groups and upstream bindings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteGroupListResponse"
+    post:
+      operationId: createRouteGroup
+      tags: [groups]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouteGroupUpsertRequest"
+      responses:
+        "201":
+          description: Created route group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteGroupView"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /groups/{groupId}:
+    put:
+      operationId: updateRouteGroup
+      tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RouteGroupUpsertRequest"
+      responses:
+        "200":
+          description: Updated route group
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RouteGroupView"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      operationId: deleteRouteGroup
+      tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      responses:
+        "204":
+          description: Deleted route group
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /groups/{groupId}/simulate:
+    post:
+      operationId: simulateRouteGroup
+      tags: [groups]
+      parameters:
+        - $ref: "#/components/parameters/GroupId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SimulateRouteRequest"
+      responses:
+        "200":
+          description: Dry-run scheduling trace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimulateRouteResponse"
+
+  /model-prices:
+    get:
+      operationId: listModelPrices
+      tags: [prices]
+      responses:
+        "200":
+          description: Model reference prices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPriceListResponse"
+    post:
+      operationId: upsertModelPrice
+      tags: [prices]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelPriceUpsertRequest"
+      responses:
+        "200":
+          description: Upserted model price
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPriceView"
+
+  /model-prices/{priceId}:
+    delete:
+      operationId: deleteModelPrice
+      tags: [prices]
+      parameters:
+        - name: priceId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted model price
+
+  /client-keys:
+    get:
+      operationId: listClientKeys
+      tags: [client-keys]
+      responses:
+        "200":
+          description: Downstream client access keys
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientKeyListResponse"
+    post:
+      operationId: createClientKey
+      tags: [client-keys]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientKeyUpsertRequest"
+      responses:
+        "201":
+          description: Created client key (plaintext token returned once)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientKeyCreateResponse"
+
+  /client-keys/{clientKeyId}:
+    put:
+      operationId: updateClientKey
+      tags: [client-keys]
+      parameters:
+        - name: clientKeyId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientKeyUpsertRequest"
+      responses:
+        "200":
+          description: Updated client key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientKeyView"
+    delete:
+      operationId: deleteClientKey
+      tags: [client-keys]
+      parameters:
+        - name: clientKeyId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted client key
+
+  /sessions:
+    get:
+      operationId: listActiveSessions
+      tags: [sessions]
+      responses:
+        "200":
+          description: Active prefix/session affinity entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+    delete:
+      operationId: clearActiveSessions
+      tags: [sessions]
+      parameters:
+        - name: keyId
+          in: query
+          schema:
+            type: string
+        - name: fingerprint
+          in: query
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Cleared matching affinity sessions
+
+  /routing-flows:
+    get:
+      operationId: getRoutingTopology
+      tags: [overview]
+      responses:
+        "200":
+          description: Live and static routing topology and in-flight decision snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutingTopologyResponse"
+
+  /system-events:
+    get:
+      operationId: listSystemEvents
+      tags: [overview]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: Recent control-plane diagnostic events (probes, upstream sync, Redis fail-open)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemEventsResponse"
+
+  /error-rules:
+    get:
+      operationId: listErrorRules
+      tags: [error-rules]
+      responses:
+        "200":
+          description: Custom error classification and passthrough rules
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorRuleListResponse"
+    post:
+      operationId: createErrorRule
+      tags: [error-rules]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ErrorRuleUpsertRequest"
+      responses:
+        "201":
+          description: Created error rule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorRuleView"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /error-rules/{ruleId}:
+    put:
+      operationId: updateErrorRule
+      tags: [error-rules]
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ErrorRuleUpsertRequest"
+      responses:
+        "200":
+          description: Updated error rule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorRuleView"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      operationId: deleteErrorRule
+      tags: [error-rules]
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted error rule
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /logs:
+    get:
+      operationId: listRequestLogs
+      tags: [logs]
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 30
+            minimum: 1
+            maximum: 200
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, success, error, hedged, cache_hit, canceled, stream_aborted]
+        - name: protocol
+          in: query
+          schema:
+            type: string
+        - name: operation
+          in: query
+          schema:
+            type: string
+        - name: model
+          in: query
+          schema:
+            type: string
+        - name: groupId
+          in: query
+          schema:
+            type: string
+        - name: upstreamId
+          in: query
+          schema:
+            type: string
+        - name: keyId
+          in: query
+          schema:
+            type: string
+        - name: clientKeyId
+          in: query
+          schema:
+            type: string
+        - name: errorClass
+          in: query
+          schema:
+            type: string
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated request logs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestLogListResponse"
+
+  /logs/{logId}:
+    get:
+      operationId: getRequestLogDetail
+      tags: [logs]
+      parameters:
+        - name: logId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request log with full AttemptTrail and ScoreTrace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestLogDetailResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /system/version:
+    get:
+      operationId: getSystemVersion
+      summary: Get current version, remote update availability, offline changelog notes, and self-update/rollback status
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: Previously seen version (or "none") to compute offline whatsNew release entries
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Version and self-update status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemVersionResponse"
+
+  /system/version/check:
+    post:
+      operationId: checkSystemVersion
+      summary: Trigger an immediate remote release changelog check (30s debounce)
+      responses:
+        "200":
+          description: Refreshed version and update status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemVersionResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /system/version/preferences:
+    put:
+      operationId: updateVersionPreferences
+      summary: Update persistent update check toggle and release channel (stable or prerelease)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePreferencesRequest"
+      responses:
+        "200":
+          description: Updated version and update status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemVersionResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /system/update:
+    post:
+      operationId: startSystemUpdate
+      summary: Download, verify SHA-256, run self-test, snapshot SQLite, and switch to a target release version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartSystemUpdateRequest"
+      responses:
+        "202":
+          description: Update started asynchronously
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemUpdateActionResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /system/update/rollback:
+    post:
+      operationId: rollbackSystemUpdate
+      summary: Manually roll back to previous stable slot or base binary (optionally restoring pre-upgrade SQLite backup) or dismiss an auto-rollback notice
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RollbackSystemUpdateRequest"
+      responses:
+        "200":
+          description: Rollback accepted or failed-slot notice cleared
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemUpdateActionResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+components:
+  parameters:
+    UpstreamId:
+      name: upstreamId
+      in: path
+      required: true
+      schema:
+        type: string
+    KeyId:
+      name: keyId
+      in: path
+      required: true
+      schema:
+        type: string
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  responses:
+    ErrorResponse:
+      description: Structured API error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+
+  schemas:
+    Protocol:
+      type: string
+      enum: [anthropic, openai_chat, openai_responses, gemini]
+
+    RoutingStrategy:
+      type: string
+      enum: [auto_cost, auto_success, auto_speed, manual]
+
+    HealthTier:
+      type: string
+      enum: [healthy, warm, risky, banned]
+
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        detail:
+          type: string
+
+    AuthStatusResponse:
+      type: object
+      required: [authenticated, version]
+      properties:
+        authenticated:
+          type: boolean
+        version:
+          type: string
+
+    LoginRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+
+    OverviewResponse:
+      type: object
+      required:
+        - windowMinutes
+        - totalRequests
+        - successRate
+        - activeInflight
+        - ttftP50Ms
+        - ttftP95Ms
+        - avgTps
+        - cacheHitRate
+        - hedgeRate
+        - hedgeWinRate
+        - retryBudgetActiveRatio
+        - clusterMode
+        - redisHealthy
+        - queuedRequests
+        - series
+        - keyMatrix
+      properties:
+        windowMinutes:
+          type: integer
+        totalRequests:
+          type: integer
+        successRate:
+          type: number
+          format: double
+        activeInflight:
+          type: integer
+        ttftP50Ms:
+          type: number
+          format: double
+        ttftP95Ms:
+          type: number
+          format: double
+        avgTps:
+          type: number
+          format: double
+        cacheHitRate:
+          type: number
+          format: double
+        hedgeRate:
+          type: number
+          format: double
+        hedgeWinRate:
+          type: number
+          format: double
+        retryBudgetActiveRatio:
+          type: number
+          format: double
+        clusterMode:
+          type: string
+          enum: [standalone, redis]
+        redisHealthy:
+          type: boolean
+        queuedRequests:
+          type: integer
+        series:
+          type: array
+          items:
+            $ref: "#/components/schemas/TelemetryBucket"
+        keyMatrix:
+          type: array
+          items:
+            $ref: "#/components/schemas/KeyHealthMatrixItem"
+
+    TelemetryBucket:
+      type: object
+      required: [timestamp, requests, errors, ttftP50Ms, ttftP95Ms, cacheHitRate]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        requests:
+          type: integer
+        errors:
+          type: integer
+        ttftP50Ms:
+          type: number
+          format: double
+        ttftP95Ms:
+          type: number
+          format: double
+        cacheHitRate:
+          type: number
+          format: double
+
+    KeyHealthMatrixItem:
+      type: object
+      required:
+        - keyId
+        - keyName
+        - upstreamId
+        - upstreamName
+        - protocol
+        - enabled
+        - healthScore
+        - tier
+        - activeInflight
+        - maxConcurrency
+        - effectiveLimit
+        - estTtftMs
+        - estFailureRate
+        - cooldownRemainingSec
+        - outlierEjected
+        - blockedModels
+      properties:
+        keyId:
+          type: string
+        keyName:
+          type: string
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        enabled:
+          type: boolean
+        healthScore:
+          type: number
+          format: double
+        tier:
+          $ref: "#/components/schemas/HealthTier"
+        activeInflight:
+          type: integer
+        maxConcurrency:
+          type: integer
+        effectiveLimit:
+          type: integer
+        currentRpm:
+          type: integer
+        currentTpm:
+          type: integer
+        rpmLimit:
+          type: integer
+        tpmLimit:
+          type: integer
+        queuedWaiters:
+          type: integer
+        estTtftMs:
+          type: number
+          format: double
+        estFailureRate:
+          type: number
+          format: double
+        cooldownRemainingSec:
+          type: integer
+        outlierEjected:
+          type: boolean
+        blockedModels:
+          type: array
+          items:
+            type: string
+
+    Capability:
+      type: string
+      enum: [vision, tools, thinking, web_search, json_schema, long_context]
+
+    QueuePolicy:
+      type: string
+      enum: [block, reject, drop_oldest]
+
+    ErrorRuleAction:
+      type: string
+      enum: [passthrough_stop, retry_switch, cooldown_key, block_model, context_exceeded]
+
+    ErrorRuleUpsertRequest:
+      type: object
+      required: [name, action]
+      properties:
+        name:
+          type: string
+        priority:
+          type: integer
+          default: 100
+        enabled:
+          type: boolean
+          default: true
+        scopeProtocol:
+          type: string
+        scopeUpstreamId:
+          type: string
+        statusCodes:
+          type: array
+          items:
+            type: integer
+        keywordPattern:
+          type: string
+        action:
+          $ref: "#/components/schemas/ErrorRuleAction"
+        overrideStatusCode:
+          type: integer
+          default: 0
+        cooldownSeconds:
+          type: integer
+          default: 0
+
+    ErrorRuleView:
+      type: object
+      required:
+        - id
+        - name
+        - priority
+        - enabled
+        - scopeProtocol
+        - scopeUpstreamId
+        - statusCodes
+        - keywordPattern
+        - action
+        - overrideStatusCode
+        - cooldownSeconds
+        - updatedAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        priority:
+          type: integer
+        enabled:
+          type: boolean
+        scopeProtocol:
+          type: string
+        scopeUpstreamId:
+          type: string
+        statusCodes:
+          type: array
+          items:
+            type: integer
+        keywordPattern:
+          type: string
+        action:
+          $ref: "#/components/schemas/ErrorRuleAction"
+        overrideStatusCode:
+          type: integer
+        cooldownSeconds:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+
+    ErrorRuleListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorRuleView"
+
+    LiveRouteFlow:
+      type: object
+      required:
+        - requestId
+        - clientKeyId
+        - clientKeyName
+        - clientAgent
+        - inboundProtocol
+        - operation
+        - groupId
+        - groupName
+        - requestedModel
+        - upstreamId
+        - upstreamName
+        - keyId
+        - keyName
+        - upstreamModel
+        - state
+        - statusCode
+        - elapsedMs
+        - ttftMs
+        - stickyHit
+        - switched
+        - statusSummary
+        - startedAt
+        - updatedAt
+      properties:
+        requestId:
+          type: string
+        clientKeyId:
+          type: string
+        clientKeyName:
+          type: string
+        clientAgent:
+          type: string
+        inboundProtocol:
+          $ref: "#/components/schemas/Protocol"
+        operation:
+          type: string
+        groupId:
+          type: string
+        groupName:
+          type: string
+        requestedModel:
+          type: string
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        keyId:
+          type: string
+        keyName:
+          type: string
+        upstreamModel:
+          type: string
+        state:
+          type: string
+          enum: [in_flight, queued, hedging, completed, canceled, error, switched]
+        statusCode:
+          type: integer
+        elapsedMs:
+          type: integer
+        ttftMs:
+          type: integer
+        stickyHit:
+          type: boolean
+        switched:
+          type: boolean
+        statusSummary:
+          type: string
+        startedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TopologyLane:
+      type: object
+      required:
+        - upstreamId
+        - upstreamName
+        - protocol
+        - keyId
+        - keyName
+        - enabled
+        - tier
+        - healthScore
+        - activeInflight
+        - effectiveLimit
+        - costMultiplier
+        - trafficShare
+        - successCount
+        - inflightCount
+        - errorCount
+      properties:
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        keyId:
+          type: string
+        keyName:
+          type: string
+        enabled:
+          type: boolean
+        tier:
+          $ref: "#/components/schemas/HealthTier"
+        healthScore:
+          type: number
+          format: double
+        activeInflight:
+          type: integer
+        effectiveLimit:
+          type: integer
+        costMultiplier:
+          type: number
+          format: double
+        trafficShare:
+          type: number
+          format: double
+        successCount:
+          type: integer
+        inflightCount:
+          type: integer
+        errorCount:
+          type: integer
+        latestFlow:
+          $ref: "#/components/schemas/LiveRouteFlow"
+
+    TopologyGroup:
+      type: object
+      required:
+        - groupId
+        - groupSlug
+        - groupName
+        - routingStrategy
+        - enabledKeyCount
+        - successCount
+        - inflightCount
+        - errorCount
+        - queuedCount
+        - fallbackGroupIds
+        - activeClients
+        - lanes
+      properties:
+        groupId:
+          type: string
+        groupSlug:
+          type: string
+        groupName:
+          type: string
+        routingStrategy:
+          $ref: "#/components/schemas/RoutingStrategy"
+        enabledKeyCount:
+          type: integer
+        successCount:
+          type: integer
+        inflightCount:
+          type: integer
+        errorCount:
+          type: integer
+        queuedCount:
+          type: integer
+        fallbackGroupIds:
+          type: array
+          items:
+            type: string
+        activeClients:
+          type: array
+          items:
+            $ref: "#/components/schemas/LiveRouteFlow"
+        lanes:
+          type: array
+          items:
+            $ref: "#/components/schemas/TopologyLane"
+
+    RoutingTopologyResponse:
+      type: object
+      required:
+        - gatewayAddr
+        - clusterMode
+        - redisHealthy
+        - totalSuccess
+        - totalInflight
+        - totalErrors
+        - groups
+        - recentFlows
+        - generatedAt
+      properties:
+        gatewayAddr:
+          type: string
+        clusterMode:
+          type: string
+          enum: [standalone, redis]
+        redisHealthy:
+          type: boolean
+        totalSuccess:
+          type: integer
+        totalInflight:
+          type: integer
+        totalErrors:
+          type: integer
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/TopologyGroup"
+        recentFlows:
+          type: array
+          items:
+            $ref: "#/components/schemas/LiveRouteFlow"
+        generatedAt:
+          type: string
+          format: date-time
+
+    SystemEventView:
+      type: object
+      required: [id, timestamp, level, category, source, message]
+      properties:
+        id:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        level:
+          type: string
+          enum: [info, warn, error]
+        category:
+          type: string
+        source:
+          type: string
+        message:
+          type: string
+        detail:
+          type: string
+
+    SystemEventsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SystemEventView"
+
+    UpstreamListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UpstreamView"
+
+    UpstreamType:
+      type: string
+      enum: [auto, standard, new_api, sub2api, cchp]
+
+    UpstreamSyncConfigInput:
+      type: object
+      properties:
+        autoSyncEnabled:
+          type: boolean
+          default: false
+        intervalMinutes:
+          type: integer
+          default: 60
+          minimum: 5
+          maximum: 1440
+        excludeAutoGroup:
+          type: boolean
+          default: true
+        autoCreateGroups:
+          type: boolean
+          default: true
+        adoptExistingTokens:
+          type: boolean
+          default: true
+
+    UpstreamSyncConfigView:
+      type: object
+      required:
+        - autoSyncEnabled
+        - intervalMinutes
+        - excludeAutoGroup
+        - autoCreateGroups
+        - adoptExistingTokens
+      properties:
+        autoSyncEnabled:
+          type: boolean
+        intervalMinutes:
+          type: integer
+        excludeAutoGroup:
+          type: boolean
+        autoCreateGroups:
+          type: boolean
+        adoptExistingTokens:
+          type: boolean
+        lastSyncedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastSyncStatus:
+          type: string
+        lastSyncMessage:
+          type: string
+
+    UpstreamUpsertRequest:
+      type: object
+      required: [name, protocol, baseUrl]
+      properties:
+        name:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        baseUrl:
+          type: string
+        proxyUrl:
+          type: string
+        authHeader:
+          type: string
+        extraHeaders:
+          type: object
+          additionalProperties:
+            type: string
+        defaultCostMultiplier:
+          type: number
+          format: double
+          default: 1.0
+        defaultPriority:
+          type: integer
+          default: 100
+        defaultWeight:
+          type: integer
+          default: 100
+        supportedModels:
+          type: array
+          items:
+            type: string
+        modelAliases:
+          type: object
+          additionalProperties:
+            type: string
+        probeModel:
+          type: string
+        paramOverrides:
+          type: object
+          additionalProperties: true
+        paramDeletes:
+          type: array
+          items:
+            type: string
+        headerOverrides:
+          type: object
+          additionalProperties:
+            type: string
+        headerDeletes:
+          type: array
+          items:
+            type: string
+        disabledCapabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        upstreamType:
+          $ref: "#/components/schemas/UpstreamType"
+        mgmtUserId:
+          type: string
+        mgmtToken:
+          type: string
+          description: Optional New-API/Veloera system access token; omit or leave empty to keep existing token unless clearMgmtToken is true
+        clearMgmtToken:
+          type: boolean
+          default: false
+        syncConfig:
+          $ref: "#/components/schemas/UpstreamSyncConfigInput"
+        enabled:
+          type: boolean
+          default: true
+
+    UpstreamView:
+      type: object
+      required:
+        - id
+        - name
+        - protocol
+        - baseUrl
+        - proxyUrl
+        - authHeader
+        - extraHeaders
+        - defaultCostMultiplier
+        - defaultPriority
+        - defaultWeight
+        - supportedModels
+        - modelAliases
+        - probeModel
+        - paramOverrides
+        - paramDeletes
+        - headerOverrides
+        - headerDeletes
+        - disabledCapabilities
+        - upstreamType
+        - mgmtUserId
+        - hasMgmtToken
+        - mgmtTokenHint
+        - syncConfig
+        - enabled
+        - keys
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        baseUrl:
+          type: string
+        proxyUrl:
+          type: string
+        authHeader:
+          type: string
+        extraHeaders:
+          type: object
+          additionalProperties:
+            type: string
+        defaultCostMultiplier:
+          type: number
+          format: double
+        defaultPriority:
+          type: integer
+        defaultWeight:
+          type: integer
+        supportedModels:
+          type: array
+          items:
+            type: string
+        modelAliases:
+          type: object
+          additionalProperties:
+            type: string
+        probeModel:
+          type: string
+        paramOverrides:
+          type: object
+          additionalProperties: true
+        paramDeletes:
+          type: array
+          items:
+            type: string
+        headerOverrides:
+          type: object
+          additionalProperties:
+            type: string
+        headerDeletes:
+          type: array
+          items:
+            type: string
+        disabledCapabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        upstreamType:
+          $ref: "#/components/schemas/UpstreamType"
+        mgmtUserId:
+          type: string
+        hasMgmtToken:
+          type: boolean
+        mgmtTokenHint:
+          type: string
+        syncConfig:
+          $ref: "#/components/schemas/UpstreamSyncConfigView"
+        enabled:
+          type: boolean
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/UpstreamKeyView"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpstreamKeyCreateRequest:
+      type: object
+      required: [name, secret]
+      properties:
+        name:
+          type: string
+        secret:
+          type: string
+        maxConcurrency:
+          type: integer
+          default: 10
+        rpmLimit:
+          type: integer
+          default: 0
+        tpmLimit:
+          type: integer
+          default: 0
+        priorityOverride:
+          type: integer
+          nullable: true
+        weightOverride:
+          type: integer
+          nullable: true
+        costMultiplierOverride:
+          type: number
+          format: double
+          nullable: true
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        modelSyncExclusions:
+          type: array
+          items:
+            type: string
+        disabledCapabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        groupIds:
+          type: array
+          items:
+            type: string
+        upstreamGroup:
+          type: string
+        enabled:
+          type: boolean
+          default: true
+
+    UpstreamKeyUpdateRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        secret:
+          type: string
+          description: Optional; omit or leave empty to keep existing secret
+        maxConcurrency:
+          type: integer
+        rpmLimit:
+          type: integer
+        tpmLimit:
+          type: integer
+        priorityOverride:
+          type: integer
+          nullable: true
+        weightOverride:
+          type: integer
+          nullable: true
+        costMultiplierOverride:
+          type: number
+          format: double
+          nullable: true
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        modelSyncExclusions:
+          type: array
+          items:
+            type: string
+        disabledCapabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        groupIds:
+          type: array
+          items:
+            type: string
+        upstreamGroup:
+          type: string
+        enabled:
+          type: boolean
+
+    UpstreamKeyView:
+      type: object
+      required:
+        - id
+        - upstreamId
+        - name
+        - secretHint
+        - maxConcurrency
+        - rpmLimit
+        - tpmLimit
+        - modelAllowlist
+        - modelSyncExclusions
+        - disabledCapabilities
+        - groupIds
+        - upstreamGroup
+        - managedSource
+        - ratioSource
+        - enabled
+        - healthScore
+        - tier
+        - activeInflight
+        - effectiveLimit
+        - cooldownRemainingSec
+        - outlierEjected
+        - blockedModels
+        - estTtftMs
+        - estFailureRate
+        - createdAt
+      properties:
+        id:
+          type: string
+        upstreamId:
+          type: string
+        name:
+          type: string
+        secretHint:
+          type: string
+        maxConcurrency:
+          type: integer
+        rpmLimit:
+          type: integer
+        tpmLimit:
+          type: integer
+        currentRpm:
+          type: integer
+        currentTpm:
+          type: integer
+        queuedWaiters:
+          type: integer
+        priorityOverride:
+          type: integer
+          nullable: true
+        weightOverride:
+          type: integer
+          nullable: true
+        costMultiplierOverride:
+          type: number
+          format: double
+          nullable: true
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        modelSyncExclusions:
+          type: array
+          items:
+            type: string
+        disabledCapabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        groupIds:
+          type: array
+          items:
+            type: string
+        upstreamGroup:
+          type: string
+        managedSource:
+          type: string
+        managedTokenId:
+          type: integer
+        ratioSource:
+          type: string
+        ratioSyncedAt:
+          type: string
+          format: date-time
+          nullable: true
+        enabled:
+          type: boolean
+        healthScore:
+          type: number
+          format: double
+        tier:
+          $ref: "#/components/schemas/HealthTier"
+        activeInflight:
+          type: integer
+        effectiveLimit:
+          type: integer
+        cooldownRemainingSec:
+          type: integer
+        outlierEjected:
+          type: boolean
+        blockedModels:
+          type: array
+          items:
+            type: string
+        estTtftMs:
+          type: number
+          format: double
+        estFailureRate:
+          type: number
+          format: double
+        createdAt:
+          type: string
+          format: date-time
+
+    FetchModelsPreviewRequest:
+      type: object
+      properties:
+        upstreamId:
+          type: string
+        keyId:
+          type: string
+        protocol:
+          $ref: "#/components/schemas/Protocol"
+        baseUrl:
+          type: string
+        proxyUrl:
+          type: string
+        authHeader:
+          type: string
+        extraHeaders:
+          type: object
+          additionalProperties:
+            type: string
+        secret:
+          type: string
+
+    FetchModelsPreviewResponse:
+      type: object
+      required: [models, source]
+      properties:
+        models:
+          type: array
+          items:
+            type: string
+        source:
+          type: string
+
+    UpstreamCandidateGroup:
+      type: object
+      required: [name, description, ratio, isAuto, modelCount]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        ratio:
+          type: number
+          format: double
+        isAuto:
+          type: boolean
+        modelCount:
+          type: integer
+
+    SyncKeyRatioRequest:
+      type: object
+      properties:
+        upstreamGroup:
+          type: string
+
+    SyncKeyRatioResponse:
+      type: object
+      required: [keyId, status, source]
+      properties:
+        keyId:
+          type: string
+        status:
+          type: string
+          enum: [synced, needs_group_selection, unsupported]
+        source:
+          type: string
+        multiplier:
+          type: number
+          format: double
+          nullable: true
+        upstreamGroup:
+          type: string
+        message:
+          type: string
+        candidateGroups:
+          type: array
+          items:
+            $ref: "#/components/schemas/UpstreamCandidateGroup"
+        key:
+          $ref: "#/components/schemas/UpstreamKeyView"
+
+    SyncUpstreamRatiosResponse:
+      type: object
+      required: [upstreamId, totalKeys, syncedCount, skippedCount, results]
+      properties:
+        upstreamId:
+          type: string
+        totalKeys:
+          type: integer
+        syncedCount:
+          type: integer
+        skippedCount:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncKeyRatioResponse"
+
+    NewApiPreviewRequest:
+      type: object
+      properties:
+        mgmtUserId:
+          type: string
+        mgmtToken:
+          type: string
+        saveCredentials:
+          type: boolean
+          default: false
+
+    NewApiGroupPreviewItem:
+      type: object
+      required:
+        - name
+        - description
+        - ratio
+        - isAuto
+        - modelCount
+        - models
+        - detectedProtocols
+        - action
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        ratio:
+          type: number
+          format: double
+        isAuto:
+          type: boolean
+        modelCount:
+          type: integer
+        models:
+          type: array
+          items:
+            type: string
+        detectedProtocols:
+          type: array
+          items:
+            $ref: "#/components/schemas/Protocol"
+        action:
+          type: string
+          enum: [create, update_managed, adopt_existing]
+        managedKeyId:
+          type: string
+        adoptableTokenId:
+          type: integer
+        adoptableTokenName:
+          type: string
+
+    NewApiPreviewResponse:
+      type: object
+      required: [upstreamId, groups]
+      properties:
+        upstreamId:
+          type: string
+        defaultUserGroup:
+          type: string
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/NewApiGroupPreviewItem"
+
+    NewApiSyncGroupSelection:
+      type: object
+      required: [upstreamGroup, bindMode]
+      properties:
+        upstreamGroup:
+          type: string
+        bindMode:
+          type: string
+          enum: [auto_same_name, target_group, none]
+        targetGroupId:
+          type: string
+        selectedModels:
+          type: array
+          items:
+            type: string
+
+    NewApiSyncRequest:
+      type: object
+      required: [groups]
+      properties:
+        mgmtUserId:
+          type: string
+        mgmtToken:
+          type: string
+        saveCredentials:
+          type: boolean
+          default: true
+        adoptExistingTokens:
+          type: boolean
+          default: true
+        defaultMaxConcurrency:
+          type: integer
+          default: 10
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/NewApiSyncGroupSelection"
+
+    NewApiSyncItemResult:
+      type: object
+      required: [upstreamGroup, keyId, keyName, action, multiplier, modelCount]
+      properties:
+        upstreamGroup:
+          type: string
+        keyId:
+          type: string
+        keyName:
+          type: string
+        action:
+          type: string
+        multiplier:
+          type: number
+          format: double
+        modelCount:
+          type: integer
+        boundGroupId:
+          type: string
+        boundGroupName:
+          type: string
+        error:
+          type: string
+
+    NewApiSyncResponse:
+      type: object
+      required: [upstreamId, createdKeys, updatedKeys, adoptedKeys, createdGroups, items]
+      properties:
+        upstreamId:
+          type: string
+        createdKeys:
+          type: integer
+        updatedKeys:
+          type: integer
+        adoptedKeys:
+          type: integer
+        createdGroups:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NewApiSyncItemResult"
+
+    UpstreamKeysBatchRequest:
+      type: object
+      required: [keyIds, action]
+      properties:
+        keyIds:
+          type: array
+          items:
+            type: string
+        action:
+          type: string
+          enum: [enable, disable, reset_health, set_groups, add_groups, remove_groups, sync_ratios]
+        groupIds:
+          type: array
+          items:
+            type: string
+
+    UpstreamKeysBatchResponse:
+      type: object
+      required: [affectedCount, message]
+      properties:
+        affectedCount:
+          type: integer
+        syncedCount:
+          type: integer
+        message:
+          type: string
+
+    SyncModelsResponse:
+      type: object
+      required: [upstreamId, models, syncedCount]
+      properties:
+        upstreamId:
+          type: string
+        models:
+          type: array
+          items:
+            type: string
+        syncedCount:
+          type: integer
+
+    ProbeKeyRequest:
+      type: object
+      properties:
+        model:
+          type: string
+
+    ProbeKeyResponse:
+      type: object
+      required: [keyId, ok, statusCode, latencyMs, model]
+      properties:
+        keyId:
+          type: string
+        ok:
+          type: boolean
+        statusCode:
+          type: integer
+        latencyMs:
+          type: integer
+        model:
+          type: string
+        error:
+          type: string
+
+    RouteGroupListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RouteGroupView"
+
+    GroupUpstreamBindingInput:
+      type: object
+      required: [upstreamId]
+      properties:
+        upstreamId:
+          type: string
+        priorityOverride:
+          type: integer
+          nullable: true
+        weightOverride:
+          type: integer
+          nullable: true
+        costMultiplierOverride:
+          type: number
+          format: double
+          nullable: true
+        modelRewrites:
+          type: object
+          additionalProperties:
+            type: string
+        paramOverrides:
+          type: object
+          additionalProperties: true
+        paramDeletes:
+          type: array
+          items:
+            type: string
+        headerOverrides:
+          type: object
+          additionalProperties:
+            type: string
+        headerDeletes:
+          type: array
+          items:
+            type: string
+
+    GroupKeyBindingInput:
+      type: object
+      required: [upstreamKeyId]
+      properties:
+        upstreamKeyId:
+          type: string
+        priorityOverride:
+          type: integer
+          nullable: true
+        weightOverride:
+          type: integer
+          nullable: true
+        costMultiplierOverride:
+          type: number
+          format: double
+          nullable: true
+
+    RouteGroupUpsertRequest:
+      type: object
+      required: [slug, name, routingStrategy]
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        routingStrategy:
+          $ref: "#/components/schemas/RoutingStrategy"
+        allowCrossProtocol:
+          type: boolean
+          default: true
+        hedgeEnabled:
+          type: boolean
+          default: false
+        firstContentTimeoutMs:
+          type: integer
+          default: 15000
+          minimum: 1000
+          maximum: 180000
+        maxSwitches:
+          type: integer
+          default: 3
+          minimum: 0
+          maximum: 10
+        outlierMaxEjectionPct:
+          type: integer
+          default: 10
+          minimum: 1
+          maximum: 50
+        stickyEnabled:
+          type: boolean
+          default: true
+        groupCostMultiplier:
+          type: number
+          format: double
+          default: 1.0
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        fallbackGroupIds:
+          type: array
+          items:
+            type: string
+        modelFallbacks:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        contextFallbacks:
+          type: object
+          additionalProperties:
+            type: string
+        queuePolicy:
+          $ref: "#/components/schemas/QueuePolicy"
+        queueMaxSize:
+          type: integer
+          default: 128
+          minimum: 0
+          maximum: 4096
+        queueTimeoutMs:
+          type: integer
+          default: 2000
+          minimum: 0
+          maximum: 60000
+        stickyWaitMs:
+          type: integer
+          default: 1500
+          minimum: 0
+          maximum: 30000
+        enabled:
+          type: boolean
+          default: true
+        bindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupUpstreamBindingInput"
+        keyBindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupKeyBindingInput"
+
+    RouteGroupView:
+      type: object
+      required:
+        - id
+        - slug
+        - name
+        - description
+        - routingStrategy
+        - allowCrossProtocol
+        - hedgeEnabled
+        - firstContentTimeoutMs
+        - maxSwitches
+        - outlierMaxEjectionPct
+        - stickyEnabled
+        - groupCostMultiplier
+        - modelAllowlist
+        - fallbackGroupIds
+        - modelFallbacks
+        - contextFallbacks
+        - queuePolicy
+        - queueMaxSize
+        - queueTimeoutMs
+        - stickyWaitMs
+        - enabled
+        - bindings
+        - keyBindings
+        - effectiveKeyCount
+        - updatedAt
+      properties:
+        id:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        routingStrategy:
+          $ref: "#/components/schemas/RoutingStrategy"
+        allowCrossProtocol:
+          type: boolean
+        hedgeEnabled:
+          type: boolean
+        firstContentTimeoutMs:
+          type: integer
+        maxSwitches:
+          type: integer
+        outlierMaxEjectionPct:
+          type: integer
+        stickyEnabled:
+          type: boolean
+        groupCostMultiplier:
+          type: number
+          format: double
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        fallbackGroupIds:
+          type: array
+          items:
+            type: string
+        modelFallbacks:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        contextFallbacks:
+          type: object
+          additionalProperties:
+            type: string
+        queuePolicy:
+          $ref: "#/components/schemas/QueuePolicy"
+        queueMaxSize:
+          type: integer
+        queueTimeoutMs:
+          type: integer
+        stickyWaitMs:
+          type: integer
+        enabled:
+          type: boolean
+        bindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupUpstreamBindingInput"
+        keyBindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/GroupKeyBindingInput"
+        effectiveKeyCount:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+
+    SimulateRouteRequest:
+      type: object
+      required: [model, inboundProtocol]
+      properties:
+        model:
+          type: string
+        inboundProtocol:
+          $ref: "#/components/schemas/Protocol"
+        strategyOverride:
+          $ref: "#/components/schemas/RoutingStrategy"
+        estimatedInputTokens:
+          type: integer
+          default: 2000
+        requiredCapabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        sessionKey:
+          type: string
+        seed:
+          type: string
+
+    SimulateRouteResponse:
+      type: object
+      required: [groupId, effectiveStrategy, candidates]
+      properties:
+        groupId:
+          type: string
+        effectiveStrategy:
+          $ref: "#/components/schemas/RoutingStrategy"
+        stickyCandidateKeyId:
+          type: string
+        stickyRetention:
+          type: number
+          format: double
+        candidates:
+          type: array
+          items:
+            $ref: "#/components/schemas/CandidateScoreTrace"
+
+    CandidateScoreTrace:
+      type: object
+      required:
+        - rank
+        - upstreamId
+        - upstreamName
+        - keyId
+        - keyName
+        - upstreamProtocol
+        - upstreamModel
+        - isPassthrough
+        - excluded
+        - spilled
+        - stickyBoosted
+        - healthScore
+        - tier
+        - activeInflight
+        - effectiveLimit
+        - slowdownFactor
+        - effectiveCostMultiplier
+        - estEffectivePricePerM
+        - estFailureRate
+        - estTtftMs
+        - estTps
+        - utilityMean
+        - utilityStd
+        - winProbability
+        - priority
+        - weight
+      properties:
+        rank:
+          type: integer
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        keyId:
+          type: string
+        keyName:
+          type: string
+        upstreamProtocol:
+          $ref: "#/components/schemas/Protocol"
+        upstreamModel:
+          type: string
+        isPassthrough:
+          type: boolean
+        excluded:
+          type: boolean
+        excludeReason:
+          type: string
+        spilled:
+          type: boolean
+        stickyBoosted:
+          type: boolean
+        healthScore:
+          type: number
+          format: double
+        tier:
+          $ref: "#/components/schemas/HealthTier"
+        activeInflight:
+          type: integer
+        effectiveLimit:
+          type: integer
+        slowdownFactor:
+          type: number
+          format: double
+        effectiveCostMultiplier:
+          type: number
+          format: double
+        estEffectivePricePerM:
+          type: number
+          format: double
+        estFailureRate:
+          type: number
+          format: double
+        estTtftMs:
+          type: number
+          format: double
+        estTps:
+          type: number
+          format: double
+        utilityMean:
+          type: number
+          format: double
+        utilityStd:
+          type: number
+          format: double
+        winProbability:
+          type: number
+          format: double
+        priority:
+          type: integer
+        weight:
+          type: integer
+        routeReason:
+          type: string
+
+    ModelPriceListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelPriceView"
+
+    ModelPriceUpsertRequest:
+      type: object
+      required: [modelPattern, vendor, inputPerMillion, outputPerMillion]
+      properties:
+        modelPattern:
+          type: string
+        vendor:
+          type: string
+          enum: [anthropic, openai, gemini, default]
+        inputPerMillion:
+          type: number
+          format: double
+        outputPerMillion:
+          type: number
+          format: double
+        cacheReadRatio:
+          type: number
+          format: double
+          default: 0.1
+        cacheWriteRatio:
+          type: number
+          format: double
+          default: 1.25
+
+    ModelPriceView:
+      type: object
+      required: [id, modelPattern, vendor, inputPerMillion, outputPerMillion, cacheReadRatio, cacheWriteRatio, updatedAt]
+      properties:
+        id:
+          type: string
+        modelPattern:
+          type: string
+        vendor:
+          type: string
+        inputPerMillion:
+          type: number
+          format: double
+        outputPerMillion:
+          type: number
+          format: double
+        cacheReadRatio:
+          type: number
+          format: double
+        cacheWriteRatio:
+          type: number
+          format: double
+        updatedAt:
+          type: string
+          format: date-time
+
+    ClientKeyListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClientKeyView"
+
+    ClientKeyUpsertRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        allowedGroupIds:
+          type: array
+          items:
+            type: string
+        defaultGroupId:
+          type: string
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        maxConcurrency:
+          type: integer
+          default: 0
+        rpmLimit:
+          type: integer
+          default: 0
+        tpmLimit:
+          type: integer
+          default: 0
+        enabled:
+          type: boolean
+          default: true
+
+    ClientKeyView:
+      type: object
+      required:
+        - id
+        - name
+        - tokenPrefix
+        - allowedGroupIds
+        - defaultGroupId
+        - modelAllowlist
+        - maxConcurrency
+        - rpmLimit
+        - tpmLimit
+        - enabled
+        - totalRequests
+        - totalInputTokens
+        - totalOutputTokens
+        - totalCacheReadTokens
+        - createdAt
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        tokenPrefix:
+          type: string
+        allowedGroupIds:
+          type: array
+          items:
+            type: string
+        defaultGroupId:
+          type: string
+        modelAllowlist:
+          type: array
+          items:
+            type: string
+        maxConcurrency:
+          type: integer
+        rpmLimit:
+          type: integer
+        tpmLimit:
+          type: integer
+        currentRpm:
+          type: integer
+        currentTpm:
+          type: integer
+        enabled:
+          type: boolean
+        totalRequests:
+          type: integer
+        totalInputTokens:
+          type: integer
+        totalOutputTokens:
+          type: integer
+        totalCacheReadTokens:
+          type: integer
+        lastUsedAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    ClientKeyCreateResponse:
+      type: object
+      required: [key, plaintextToken]
+      properties:
+        key:
+          $ref: "#/components/schemas/ClientKeyView"
+        plaintextToken:
+          type: string
+
+    SessionListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActiveSessionView"
+
+    ActiveSessionView:
+      type: object
+      required:
+        - fingerprint
+        - kind
+        - vendor
+        - model
+        - upstreamId
+        - upstreamName
+        - keyId
+        - keyName
+        - hits
+        - idleSeconds
+        - estRetention
+        - lastSeenAt
+      properties:
+        fingerprint:
+          type: string
+        kind:
+          type: string
+          enum: [prefix_affinity, response_pin]
+        vendor:
+          type: string
+        model:
+          type: string
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        keyId:
+          type: string
+        keyName:
+          type: string
+        hits:
+          type: integer
+        idleSeconds:
+          type: integer
+        estRetention:
+          type: number
+          format: double
+        lastSeenAt:
+          type: string
+          format: date-time
+
+    RequestLogListResponse:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequestLogSummary"
+        total:
+          type: integer
+        page:
+          type: integer
+        pageSize:
+          type: integer
+
+    AttemptForensics:
+      type: object
+      properties:
+        targetUrl:
+          type: string
+        requestHeaders:
+          type: object
+          additionalProperties:
+            type: string
+        responseHeaders:
+          type: object
+          additionalProperties:
+            type: string
+        rawErrorBody:
+          type: string
+
+    RequestShapeSummary:
+      type: object
+      required: [bodyBytes, messageCount, stream]
+      properties:
+        bodyBytes:
+          type: integer
+        messageCount:
+          type: integer
+        topLevelKeys:
+          type: array
+          items:
+            type: string
+        capabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/Capability"
+        stream:
+          type: boolean
+
+    RequestLogSummary:
+      type: object
+      required:
+        - id
+        - createdAt
+        - clientKeyId
+        - groupId
+        - routingStrategy
+        - inboundProtocol
+        - upstreamProtocol
+        - isPassthrough
+        - requestedModel
+        - upstreamModel
+        - upstreamId
+        - upstreamKeyId
+        - statusCode
+        - errorClass
+        - errorMessage
+        - attempts
+        - hedged
+        - hedgeWon
+        - cacheAffinityHit
+        - ttftMs
+        - totalMs
+        - inputTokens
+        - outputTokens
+        - cacheReadTokens
+        - cacheWriteTokens
+        - estimatedCostUsd
+      properties:
+        id:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        clientKeyId:
+          type: string
+        clientAgent:
+          type: string
+        operation:
+          type: string
+        rejectStage:
+          type: string
+        groupId:
+          type: string
+        routingStrategy:
+          $ref: "#/components/schemas/RoutingStrategy"
+        inboundProtocol:
+          type: string
+        upstreamProtocol:
+          type: string
+        isPassthrough:
+          type: boolean
+        requestedModel:
+          type: string
+        upstreamModel:
+          type: string
+        upstreamId:
+          type: string
+        upstreamKeyId:
+          type: string
+        statusCode:
+          type: integer
+        errorClass:
+          type: string
+        errorMessage:
+          type: string
+        attempts:
+          type: integer
+        hedged:
+          type: boolean
+        hedgeWon:
+          type: boolean
+        cacheAffinityHit:
+          type: boolean
+        ttftMs:
+          type: integer
+        totalMs:
+          type: integer
+        inputTokens:
+          type: integer
+        outputTokens:
+          type: integer
+        cacheReadTokens:
+          type: integer
+        cacheWriteTokens:
+          type: integer
+        estimatedCostUsd:
+          type: number
+          format: double
+
+    AttemptRecord:
+      type: object
+      required:
+        - attempt
+        - upstreamId
+        - upstreamName
+        - keyId
+        - keyName
+        - upstreamModel
+        - statusCode
+        - latencyMs
+        - ttftMs
+        - hedgedBranch
+        - won
+        - gateVerdict
+      properties:
+        attempt:
+          type: integer
+        groupId:
+          type: string
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        keyId:
+          type: string
+        keyName:
+          type: string
+        upstreamModel:
+          type: string
+        statusCode:
+          type: integer
+        latencyMs:
+          type: integer
+        ttftMs:
+          type: integer
+        queuedMs:
+          type: integer
+        hedgedBranch:
+          type: boolean
+        won:
+          type: boolean
+        sanitizedSignature:
+          type: boolean
+        fallbackReason:
+          type: string
+        matchedErrorRule:
+          type: string
+        gateVerdict:
+          type: string
+        errorClass:
+          type: string
+        errorMessage:
+          type: string
+        forensics:
+          $ref: "#/components/schemas/AttemptForensics"
+
+    RequestLogDetailResponse:
+      type: object
+      required: [summary, attemptTrail, scoreTrace]
+      properties:
+        summary:
+          $ref: "#/components/schemas/RequestLogSummary"
+        requestShape:
+          $ref: "#/components/schemas/RequestShapeSummary"
+        attemptTrail:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttemptRecord"
+        scoreTrace:
+          type: array
+          items:
+            $ref: "#/components/schemas/CandidateScoreTrace"
+
+    UpdateChannel:
+      type: string
+      enum: [stable, prerelease]
+
+    SelfUpdatePhase:
+      type: string
+      enum: [idle, downloading, verifying, backing_up, restarting, failed]
+
+    ChangelogGroup:
+      type: object
+      required: [title, items]
+      properties:
+        title:
+          type: string
+        items:
+          type: array
+          items:
+            type: string
+
+    ReleaseEntry:
+      type: object
+      required: [version, prerelease, groups]
+      properties:
+        version:
+          type: string
+        date:
+          type: string
+        prerelease:
+          type: boolean
+        summary:
+          type: string
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChangelogGroup"
+
+    RollbackTarget:
+      type: object
+      required: [id, version, kind, hasDatabaseBackup]
+      properties:
+        id:
+          type: string
+        version:
+          type: string
+        kind:
+          type: string
+          enum: [previous_stable, base, slot]
+        installedAt:
+          type: string
+          format: date-time
+        hasDatabaseBackup:
+          type: boolean
+        backupFileName:
+          type: string
+        backupSizeBytes:
+          type: integer
+          format: int64
+        backupCreatedAt:
+          type: string
+          format: date-time
+
+    RolledBackNotice:
+      type: object
+      required: [failedVersion, restoredVersion, reason, databaseRestored, occurredAt]
+      properties:
+        failedVersion:
+          type: string
+        restoredVersion:
+          type: string
+        reason:
+          type: string
+        crashLogTail:
+          type: string
+        databaseRestored:
+          type: boolean
+        occurredAt:
+          type: string
+          format: date-time
+
+    SelfUpdateStatus:
+      type: object
+      required:
+        - supported
+        - supervised
+        - baseVersion
+        - runningVersion
+        - overrideActive
+        - phase
+        - doneBytes
+        - totalBytes
+        - graceSec
+        - rollbackTargets
+      properties:
+        supported:
+          type: boolean
+        unsupportedReason:
+          type: string
+        supervised:
+          type: boolean
+        baseVersion:
+          type: string
+        runningVersion:
+          type: string
+        overrideActive:
+          type: boolean
+        previousStableVersion:
+          type: string
+        phase:
+          $ref: "#/components/schemas/SelfUpdatePhase"
+        targetVersion:
+          type: string
+        doneBytes:
+          type: integer
+          format: int64
+        totalBytes:
+          type: integer
+          format: int64
+        error:
+          type: string
+        graceSec:
+          type: integer
+        rolledBack:
+          $ref: "#/components/schemas/RolledBackNotice"
+        rollbackTargets:
+          type: array
+          items:
+            $ref: "#/components/schemas/RollbackTarget"
+
+    SystemVersionResponse:
+      type: object
+      required:
+        - version
+        - updateCheckEnabled
+        - updateChannel
+        - updateAvailable
+        - updates
+        - whatsNew
+        - selfUpdate
+      properties:
+        version:
+          type: string
+        repoSlug:
+          type: string
+        releaseBaseUrl:
+          type: string
+        updateCheckEnabled:
+          type: boolean
+        updateChannel:
+          $ref: "#/components/schemas/UpdateChannel"
+        latestVersion:
+          type: string
+        updateAvailable:
+          type: boolean
+        updates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseEntry"
+        whatsNew:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReleaseEntry"
+        releaseUrl:
+          type: string
+        checkedAt:
+          type: string
+          format: date-time
+        checkError:
+          type: string
+        selfUpdate:
+          $ref: "#/components/schemas/SelfUpdateStatus"
+
+    UpdatePreferencesRequest:
+      type: object
+      properties:
+        updateCheckEnabled:
+          type: boolean
+        updateChannel:
+          $ref: "#/components/schemas/UpdateChannel"
+
+    StartSystemUpdateRequest:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+
+    RollbackSystemUpdateRequest:
+      type: object
+      properties:
+        target:
+          type: string
+        restoreDatabase:
+          type: boolean
+        dismissNoticeOnly:
+          type: boolean
+
+    SystemUpdateActionResponse:
+      type: object
+      required: [ok, restarting]
+      properties:
+        ok:
+          type: boolean
+        restarting:
+          type: boolean
+        targetVersion:
+          type: string
+        message:
+          type: string

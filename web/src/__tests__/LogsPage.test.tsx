@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { LogsPage } from "../pages/LogsPage";
+import { apiClient } from "../api/client";
+
+if (typeof globalThis.CSS === "undefined") {
+  // @ts-expect-error polyfill for JSDOM
+  globalThis.CSS = {};
+}
+if (typeof globalThis.CSS.escape !== "function") {
+  globalThis.CSS.escape = (val: string) => String(val).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+}
+
+describe("LogsPage status filter tabs and drawer stability", () => {
+  const getSpy = vi.spyOn(apiClient, "GET");
+
+  beforeEach(() => {
+    const okResp = new Response(null, { status: 200 });
+    getSpy.mockReset();
+    getSpy.mockImplementation((async (path: string, opts?: { params?: { query?: { status?: string } } }) => {
+      if (path === "/groups") {
+        return { data: { items: [{ id: "grp_default", name: "Default", slug: "default" }] }, error: undefined, response: okResp };
+      }
+      if (path === "/upstreams") {
+        return { data: { items: [{ id: "up_mock", name: "Mock OpenAI" }] }, error: undefined, response: okResp };
+      }
+      if (path === "/logs") {
+        const status = opts?.params?.query?.status ?? "all";
+        if (status === "canceled") {
+          return {
+            data: {
+              items: [
+                {
+                  id: "req_499_cancel",
+                  createdAt: "2026-12-03T01:15:00Z",
+                  clientKeyId: "ck_1",
+                  groupId: "grp_default",
+                  routingStrategy: "auto_cost",
+                  inboundProtocol: "openai_chat",
+                  upstreamProtocol: "openai_chat",
+                  isPassthrough: true,
+                  requestedModel: "gpt-cancel-me",
+                  upstreamModel: "gpt-cancel-me",
+                  upstreamId: "up_mock",
+                  upstreamKeyId: "uk_1",
+                  statusCode: 499,
+                  errorClass: "client_canceled",
+                  errorMessage: "client canceled request",
+                  attempts: 1,
+                  hedged: false,
+                  hedgeWon: false,
+                  cacheAffinityHit: false,
+                  ttftMs: 0,
+                  totalMs: 350,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  cacheReadTokens: 0,
+                  cacheWriteTokens: 0,
+                  estimatedCostUsd: 0,
+                },
+              ],
+              total: 1,
+              page: 1,
+              pageSize: 20,
+            },
+            error: undefined,
+            response: okResp,
+          };
+        }
+        if (status === "stream_aborted") {
+          return {
+            data: { items: [], total: 0, page: 1, pageSize: 20 },
+            error: undefined,
+            response: okResp,
+          };
+        }
+        return {
+          data: {
+            items: [
+              {
+                id: "req_502_fail",
+                createdAt: "2026-12-03T01:14:00Z",
+                clientKeyId: "ck_1",
+                groupId: "grp_default",
+                routingStrategy: "auto_cost",
+                inboundProtocol: "openai_chat",
+                upstreamProtocol: "openai_chat",
+                isPassthrough: true,
+                requestedModel: "gpt-forensics-fail",
+                upstreamModel: "gpt-forensics-fail",
+                upstreamId: "up_mock",
+                upstreamKeyId: "uk_1",
+                statusCode: 502,
+                errorClass: "server_or_transport",
+                errorMessage: "Simulated upstream 502 error",
+                attempts: 2,
+                hedged: false,
+                hedgeWon: false,
+                cacheAffinityHit: false,
+                ttftMs: 0,
+                totalMs: 120,
+                inputTokens: 0,
+                outputTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                estimatedCostUsd: 0,
+              },
+            ],
+            total: 1,
+            page: 1,
+            pageSize: 20,
+          },
+          error: undefined,
+          response: okResp,
+        };
+      }
+      return { data: {}, error: undefined, response: okResp };
+    }) as never);
+  });
+
+  it("switches status filter tabs cleanly without hanging even across empty states", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <LogsPage />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("gpt-forensics-fail")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "客户端取消 (499)" }));
+    await waitFor(() => {
+      expect(screen.getByText("gpt-cancel-me")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "流式中断" }));
+    await waitFor(() => {
+      expect(screen.getByText("当前筛选条件下暂无请求日志")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "失败" }));
+    await waitFor(() => {
+      expect(screen.getByText("gpt-forensics-fail")).toBeTruthy();
+    });
+  });
+});

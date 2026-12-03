@@ -1,0 +1,30 @@
+[Unit]
+Description=Vernier LLM API Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vernier
+Group=vernier
+WorkingDirectory=/var/lib/vernier
+Environment=ADDR=:8080
+Environment=DATA_DIR=/var/lib/vernier
+EnvironmentFile=-/etc/vernier/vernier.env
+ExecStart=/usr/local/bin/vernier
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=65535
+
+# Sandboxing: keep /var/lib/vernier writable and executable so the built-in
+# Watchdog Supervisor can run verified online update slots under
+# /var/lib/vernier/updates/slots/<version>/vernier.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/vernier
+
+[Install]
+WantedBy=multi-user.target

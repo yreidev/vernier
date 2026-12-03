@@ -1,0 +1,69 @@
+services:
+  vernier:
+    # For prebuilt GHCR images, set VERNIER_IMAGE=ghcr.io/yreidev/vernier:latest
+    # (or :<version> for a pinned stable / prerelease tag).
+    image: ${VERNIER_IMAGE:-vernier:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: ${VERNIER_VERSION:-0.1.0}
+        REPO_SLUG: ${VERNIER_REPO_SLUG:-yreidev/vernier}
+    container_name: vernier
+    restart: unless-stopped
+    ports:
+      - "${VERNIER_PORT:-8080}:8080"
+    volumes:
+      # Persists SQLite DB (vernier.db), .master.key, and online update slots (/app/data/updates).
+      # Ensure host ./data is writable by container UID/GID 10001:10001.
+      - ./data:/app/data
+    environment:
+      ADDR: ":8080"
+      DATA_DIR: "/app/data"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      ENCRYPTION_KEY: "${ENCRYPTION_KEY:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      # Leave DATABASE_URL empty for zero-dependency SQLite WAL mode,
+      # or set postgres://user:pass@host:5432/vernier?sslmode=disable.
+      DATABASE_URL: "${DATABASE_URL:-}"
+      # Leave REDIS_URL empty for single-node mode, or set redis://redis:6379/0 for cluster mode.
+      REDIS_URL: "${REDIS_URL:-}"
+      REDIS_KEY_PREFIX: "${REDIS_KEY_PREFIX:-vernier:}"
+      REDIS_FAILOPEN_MS: "${REDIS_FAILOPEN_MS:-300}"
+      LOG_RETENTION_DAYS: "${LOG_RETENTION_DAYS:-7}"
+      LOG_MAX_ROWS: "${LOG_MAX_ROWS:-100000}"
+      CHECKPOINT_INTERVAL_SEC: "${CHECKPOINT_INTERVAL_SEC:-30}"
+      # Dual-channel release updates (stable | prerelease)
+      UPDATE_CHECK_ENABLED: "${UPDATE_CHECK_ENABLED:-true}"
+      UPDATE_CHANNEL: "${UPDATE_CHANNEL:-stable}"
+      UPDATE_REPO: "${UPDATE_REPO:-}"
+      UPDATE_MIRROR_PREFIX: "${UPDATE_MIRROR_PREFIX:-}"
+      # Set VERNIER_SAFE_MODE=1 to bypass online update slots and force-boot the image's base binary.
+      VERNIER_SAFE_MODE: "${VERNIER_SAFE_MODE:-}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Optional Redis service for multi-instance shared concurrency, RPM/TPM limits, and routing reload broadcasts.
+  # Uncomment this block (and set REDIS_URL=redis://redis:6379/0) then start with:
+  #   docker compose --profile cluster up -d
+  #
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: vernier-redis
+  #   profiles: ["cluster"]
+  #   restart: unless-stopped
+  #   command: ["redis-server", "--appendonly", "yes", "--save", "60", "1000"]
+  #   volumes:
+  #     - vernier_redis_data:/data
+  #   healthcheck:
+  #     test: ["CMD", "redis-cli", "ping"]
+  #     interval: 15s
+  #     timeout: 3s
+  #     retries: 3
+
+# volumes:
+#   vernier_redis_data:
