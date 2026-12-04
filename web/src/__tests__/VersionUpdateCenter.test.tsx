@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -21,12 +20,6 @@ import {
   SidebarVersionButton,
   VersionUpdateCenter,
 } from "../components/shell/VersionUpdateCenter";
-
-if (typeof globalThis.CSS === "undefined") {
-  (globalThis as unknown as { CSS: { escape: (v: string) => string } }).CSS = {
-    escape: (v: string) => v.replace(/([^\w-])/g, "\\$1"),
-  };
-}
 
 function makeVersionFixture(
   overrides: Partial<SystemVersionResponse> = {},

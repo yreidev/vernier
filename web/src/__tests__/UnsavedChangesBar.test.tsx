@@ -1,15 +1,8 @@
-// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { UnsavedChangesBar } from "../components/common/UnsavedChangesBar";
 import { useUnsavedGuard } from "../lib/useUnsavedGuard";
-
-if (typeof globalThis.CSS === "undefined") {
-  (globalThis as unknown as { CSS: { escape: (v: string) => string } }).CSS = {
-    escape: (v: string) => v.replace(/([^\w-])/g, "\\$1"),
-  };
-}
 
 afterEach(() => {
   cleanup();

@@ -1,15 +1,6 @@
-// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { BalanceBadge } from "../components/domain/BalanceBadge";
-
-if (typeof globalThis.CSS === "undefined") {
-  // @ts-expect-error polyfill for JSDOM
-  globalThis.CSS = {};
-}
-if (typeof globalThis.CSS.escape !== "function") {
-  globalThis.CSS.escape = (val: string) => String(val).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
-}
 
 describe("BalanceBadge", () => {
   it("renders native USD/CNY amounts and unlimited status accurately", () => {

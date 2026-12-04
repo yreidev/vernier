@@ -1,50 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  AlertDialog,
-  Button,
-  Chip,
-  Disclosure,
-  Label,
-  ListBox,
-  Modal,
-  ProgressBar,
-  Select,
-  Separator,
-  Spinner,
-  Surface,
-  Switch,
-  Tooltip,
-  toast,
-} from "@heroui/react";
-import {
-  ArrowRotateLeft,
-  ArrowUpFromLine,
-  ArrowUpRightFromSquare,
-  ArrowsRotateRight,
-  Check,
-  CircleCheckFill,
-  CircleExclamationFill,
-  Copy,
-  Database,
-  Rocket,
-  ShieldCheck,
-  ShieldExclamation,
-  Sparkles,
-  Tag,
-  Terminal,
-} from "@gravity-ui/icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient, ApiRequestError, unwrapData } from "../../api/client";
-import { formatDateTime } from "../../lib/format";
+import { Alert, Button, Chip, Tooltip, toast } from "@heroui/react";
+import { ShieldExclamation, Tag } from "@gravity-ui/icons";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiClient, unwrapData } from "../../api/client";
 import {
   computeUpdateSteps,
   DISMISSED_UPDATE_KEY,
   evaluateRestartOutcome,
-  formatBytes,
   formatVersionTag,
-  isPrerelease,
-  normalizeVersion,
   pickAutoModal,
   readStored,
   SEEN_VERSION_KEY,
@@ -52,259 +15,26 @@ import {
   updateIsBusy,
   writeStored,
   type PendingRestart,
-  type ReleaseEntry,
-  type RollbackTarget,
   type RolledBackNotice,
   type SystemVersionResponse,
-  type UpdateChannel,
   type UpdatePreferencesRequest,
-  type UpdateStep,
 } from "../../lib/version-update";
+import {
+  buildManualCommands,
+  getErrorMessage,
+  pickDefaultRollbackTargetId,
+  SYSTEM_VERSION_QUERY_KEY,
+  useSystemVersionQuery,
+  type VersionModalKind,
+} from "./version-update/versionUpdateHelpers";
+import {
+  UpdateAvailableModal,
+  WhatsNewModal,
+} from "./version-update/VersionNotifyModals";
+import { AboutVersionModal } from "./version-update/AboutVersionModal";
+import { ProgressAndConfirmModals } from "./version-update/ProgressAndConfirmModals";
 
-export const SYSTEM_VERSION_QUERY_KEY = ["system-version"] as const;
-
-export type VersionModalKind = "about" | "update" | null;
-
-export function useSystemVersionQuery(pollingFast = false, enabled = true) {
-  return useQuery<SystemVersionResponse>({
-    queryKey: SYSTEM_VERSION_QUERY_KEY,
-    enabled,
-    queryFn: async () => {
-      const since = readStored(SEEN_VERSION_KEY) ?? "none";
-      const res = await apiClient.GET("/system/version", {
-        params: { query: { since } },
-      });
-      return unwrapData(res);
-    },
-    refetchInterval: (query) =>
-      pollingFast || updateIsBusy(query.state.data?.selfUpdate) ? 1500 : 60_000,
-    staleTime: pollingFast ? 0 : 15_000,
-    retry: pollingFast ? false : 1,
-  });
-}
-
-function getErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiRequestError) {
-    return error.detail ? `${error.message}：${error.detail}` : error.message;
-  }
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return fallback;
-}
-
-function formatRollbackTargetLabel(target: RollbackTarget): string {
-  const ver = formatVersionTag(target.version);
-  if (target.kind === "previous_stable") {
-    return `上一稳定版 ${ver}（推荐）`;
-  }
-  if (target.kind === "base") {
-    return `初始基础版 ${ver}`;
-  }
-  return `历史版本槽 ${ver}`;
-}
-
-function pickDefaultRollbackTargetId(targets: RollbackTarget[]): string {
-  const preferred = targets.find((t) => t.kind === "previous_stable");
-  return preferred?.id ?? targets[0]?.id ?? "";
-}
-
-function buildManualCommands(repoSlug?: string, targetVersion?: string): {
-  dockerPull: string;
-  dockerCompose: string;
-  binaryInstall: string;
-} {
-  const slug = repoSlug?.trim() || "";
-  const imageName = slug ? `ghcr.io/${slug.toLowerCase()}` : "vernier";
-  const imageTag = normalizeVersion(targetVersion) || "latest";
-  const releaseTag = targetVersion ? formatVersionTag(targetVersion) : "latest";
-  const scriptRepo = slug || "<owner>/vernier";
-  const repoFlag = slug ? ` --repo ${slug}` : "";
-
-  return {
-    dockerPull: `docker pull ${imageName}:${imageTag}`,
-    dockerCompose: "docker compose pull && docker compose up -d",
-    binaryInstall: `curl -fsSL https://raw.githubusercontent.com/${scriptRepo}/main/scripts/install-linux.sh | sudo bash -s -- --version ${releaseTag}${repoFlag}`,
-  };
-}
-
-async function copyTextWithToast(text: string, successMessage: string) {
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      toast.success(successMessage);
-      return;
-    }
-    throw new Error("clipboard unavailable");
-  } catch {
-    toast.warning("当前浏览器环境无法自动复制，请手动选择复制");
-  }
-}
-
-function ReleaseEntriesList({
-  entries,
-  emptyHint,
-}: {
-  entries: ReleaseEntry[];
-  emptyHint?: string;
-}) {
-  if (!entries.length) {
-    return (
-      <div className="rounded-xl border border-border/70 bg-surface-secondary/40 px-4 py-5 text-center text-xs text-muted">
-        {emptyHint || "暂无详细更新日志条目"}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      {entries.map((entry) => {
-        const prerelease = entry.prerelease || isPrerelease(entry.version);
-        return (
-          <Surface
-            key={entry.version}
-            variant="secondary"
-            className="flex flex-col gap-2.5 rounded-xl border border-border/70 p-3.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-sm font-semibold text-foreground">
-                  {formatVersionTag(entry.version)}
-                </span>
-                {prerelease && (
-                  <Chip size="sm" variant="soft" color="warning">
-                    预发布
-                  </Chip>
-                )}
-              </div>
-              {entry.date && (
-                <span className="text-xs text-muted tabular-nums">{entry.date}</span>
-              )}
-            </div>
-
-            {entry.summary && (
-              <p className="text-xs leading-relaxed text-foreground/90">{entry.summary}</p>
-            )}
-
-            {entry.groups.length > 0 && (
-              <div className="flex flex-col gap-2">
-                {entry.groups.map((group) => (
-                  <div key={`${entry.version}-${group.title}`} className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-foreground/85">
-                      {group.title}
-                    </span>
-                    <ul className="list-disc space-y-1 pl-4 text-xs leading-relaxed text-muted">
-                      {group.items.map((item, idx) => (
-                        <li key={idx}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Surface>
-        );
-      })}
-    </div>
-  );
-}
-
-function StepChecklist({ steps }: { steps: UpdateStep[] }) {
-  return (
-    <ol className="flex flex-col gap-2.5">
-      {steps.map((step) => (
-        <li
-          key={step.id}
-          className="flex items-start gap-2.5 rounded-xl border border-border/60 bg-surface-secondary/40 px-3 py-2.5 text-xs"
-        >
-          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
-            {step.state === "done" ? (
-              <CircleCheckFill className="size-4 text-success" />
-            ) : step.state === "error" ? (
-              <CircleExclamationFill className="size-4 text-danger" />
-            ) : step.state === "active" ? (
-              <Spinner size="sm" color="accent" />
-            ) : (
-              <span className="size-2 rounded-full bg-border" />
-            )}
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span
-              className={`font-medium ${
-                step.state === "error"
-                  ? "text-danger"
-                  : step.state === "pending"
-                    ? "text-muted"
-                    : "text-foreground"
-              }`}
-            >
-              {step.label}
-            </span>
-            {step.detail && (
-              <span className="break-words text-[11px] text-muted tabular-nums">
-                {step.detail}
-              </span>
-            )}
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function CrashLogForensicsBlock({
-  crashLogTail,
-  defaultExpanded = true,
-}: {
-  crashLogTail: string;
-  defaultExpanded?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    await copyTextWithToast(crashLogTail, "已复制崩溃日志尾部");
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
-  };
-
-  return (
-    <Disclosure
-      isExpanded={expanded}
-      onExpandedChange={setExpanded}
-      className="mt-2 rounded-xl border border-border/70 bg-surface px-3 py-2"
-    >
-      <Disclosure.Heading>
-        <div className="flex items-center justify-between gap-2">
-          <Disclosure.Trigger className="flex flex-1 items-center justify-between gap-2 text-left text-xs font-medium text-foreground">
-            <span className="flex items-center gap-1.5">
-              <Terminal className="size-3.5 text-warning" />
-              <span>崩溃日志尾部取证</span>
-            </span>
-            <Disclosure.Indicator />
-          </Disclosure.Trigger>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 min-w-0 px-2 text-[11px]"
-            onPress={() => void handleCopy()}
-          >
-            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-            {copied ? "已复制" : "复制日志"}
-          </Button>
-        </div>
-      </Disclosure.Heading>
-      <Disclosure.Content>
-        <pre
-          data-testid="crash-log-tail"
-          className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-secondary/80 p-2.5 font-mono text-[11px] leading-relaxed text-foreground"
-        >
-          {crashLogTail}
-        </pre>
-      </Disclosure.Content>
-    </Disclosure>
-  );
-}
+export { SYSTEM_VERSION_QUERY_KEY, useSystemVersionQuery, type VersionModalKind };
 
 export interface SidebarVersionButtonProps {
   collapsed?: boolean;
@@ -543,7 +273,6 @@ export function VersionUpdateCenter({
   const versionQuery = useSystemVersionQuery(progressOpen);
   const data = versionQuery.data;
 
-  // Silently record initial seen version when appropriate.
   useEffect(() => {
     if (!data) return;
     if (shouldRecordInitialSeen(data, seenVersion)) {
@@ -552,7 +281,6 @@ export function VersionUpdateCenter({
     }
   }, [data, seenVersion]);
 
-  // Resume progress modal if backend is already executing an update when loaded.
   useEffect(() => {
     if (!data) return;
     if (updateIsBusy(data.selfUpdate) && !pendingRestart) {
@@ -565,7 +293,6 @@ export function VersionUpdateCenter({
     }
   }, [data, pendingRestart]);
 
-  // Keep default rollback target synchronized with server response.
   const rollbackTargets = data?.selfUpdate.rollbackTargets ?? [];
   const effectiveRollbackTargetId = useMemo(() => {
     if (
@@ -582,13 +309,11 @@ export function VersionUpdateCenter({
     [rollbackTargets, effectiveRollbackTargetId],
   );
 
-  // Evaluate progress modal outcome.
   const restartOutcome = useMemo(() => {
     if (!pendingRestart) return "waiting" as const;
     return evaluateRestartOutcome(pendingRestart, data);
   }, [pendingRestart, data]);
 
-  // Track elapsed seconds while waiting for update/rollback.
   useEffect(() => {
     if (!progressOpen || restartOutcome !== "waiting") return;
     const startedAt = pendingRestart?.startedAt ?? Date.now();
@@ -600,7 +325,6 @@ export function VersionUpdateCenter({
     return () => window.clearInterval(timer);
   }, [progressOpen, restartOutcome, pendingRestart?.startedAt]);
 
-  // Auto-reload once upgrade/rollback completes.
   useEffect(() => {
     if (!progressOpen || restartOutcome !== "done" || reloadedRef.current) return;
     reloadedRef.current = true;
@@ -616,7 +340,6 @@ export function VersionUpdateCenter({
     return () => window.clearTimeout(timer);
   }, [progressOpen, restartOutcome, data?.version, pendingRestart?.target]);
 
-  // Mutations
   const checkMutation = useMutation({
     mutationFn: async () => {
       const res = await apiClient.POST("/system/version/check");
@@ -706,8 +429,6 @@ export function VersionUpdateCenter({
         target,
         startedAt: Date.now(),
       });
-      // Optimistically transition phase to downloading so stale idle/rolledBack data
-      // does not prematurely settle evaluateRestartOutcome before the first poll returns.
       queryClient.setQueryData<SystemVersionResponse>(SYSTEM_VERSION_QUERY_KEY, (prev) =>
         prev
           ? {
@@ -855,893 +576,87 @@ export function VersionUpdateCenter({
 
   return (
     <>
-      {/* 1. Offline WhatsNew Modal */}
-      <Modal.Backdrop
+      <WhatsNewModal
         isOpen={activeModal === "whatsnew" && Boolean(data)}
-        onOpenChange={(open) => {
-          if (!open) handleAcknowledgeWhatsNew();
-        }}
-        variant="blur"
-        isDismissable
-      >
-        <Modal.Container placement="center" size="lg" scroll="inside">
-          <Modal.Dialog aria-label="已更新到新版本">
-            <Modal.CloseTrigger />
-            <Modal.Header>
-              <div className="flex items-center gap-2.5">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                  <Sparkles className="size-5" />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Modal.Heading>
-                    已更新到 {formatVersionTag(data?.version)}
-                  </Modal.Heading>
-                  {isPrerelease(data?.version) && (
-                    <Chip size="sm" variant="soft" color="warning">
-                      预发布
-                    </Chip>
-                  )}
-                </div>
-              </div>
-            </Modal.Header>
-            <Modal.Body className="flex flex-col gap-3">
-              <p className="text-xs text-muted">
-                以下是自上次访问以来的离线变更说明：
-              </p>
-              <ReleaseEntriesList entries={data?.whatsNew ?? []} />
-            </Modal.Body>
-            <Modal.Footer className="flex items-center justify-between gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                onPress={() => {
-                  handleAcknowledgeWhatsNew();
-                  onManualModalChange("about");
-                }}
-              >
-                版本管理
-              </Button>
-              <Button size="sm" variant="primary" onPress={handleAcknowledgeWhatsNew}>
-                我知道了
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
+        data={data}
+        onAcknowledge={handleAcknowledgeWhatsNew}
+        onOpenAbout={() => onManualModalChange("about")}
+      />
 
-      {/* 2. Update Available Modal */}
-      <Modal.Backdrop
+      <UpdateAvailableModal
         isOpen={activeModal === "update" && Boolean(data)}
-        onOpenChange={(open) => {
-          if (!open) handleCloseUpdateModal();
-        }}
-        variant="blur"
-        isDismissable
-      >
-        <Modal.Container placement="center" size="lg" scroll="inside">
-          <Modal.Dialog aria-label="发现新版本">
-            <Modal.CloseTrigger />
-            <Modal.Header>
-              <div className="flex items-center gap-2.5">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                  <Rocket className="size-5" />
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Modal.Heading>
-                      发现新版本 {formatVersionTag(targetLatestVersion)}
-                    </Modal.Heading>
-                    {isPrerelease(targetLatestVersion) && (
-                      <Chip size="sm" variant="soft" color="warning">
-                        预发布
-                      </Chip>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted">
-                    当前运行 {formatVersionTag(data?.version)} → 目标版本{" "}
-                    {formatVersionTag(targetLatestVersion)}
-                  </p>
-                </div>
-              </div>
-            </Modal.Header>
-            <Modal.Body className="flex flex-col gap-3.5">
-              {data?.selfUpdate.phase === "failed" && (
-                <Alert status="danger">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>上次在线更新未能完成</Alert.Title>
-                    <Alert.Description>
-                      {data.selfUpdate.error || "更新过程中发生错误"}
-                      （当前运行中的网关未受影响）
-                    </Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
+        data={data}
+        targetLatestVersion={targetLatestVersion}
+        manualCommands={manualCommands}
+        manualCommandsExpanded={manualCommandsExpanded}
+        onManualCommandsExpandedChange={setManualCommandsExpanded}
+        onClose={handleCloseUpdateModal}
+        onDismissForever={handleDismissLatestForever}
+        onStartUpdateConfirm={() => setConfirmUpdateOpen(true)}
+      />
 
-              {data && !data.selfUpdate.supported && data.selfUpdate.unsupportedReason && (
-                <Alert status="default">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>当前环境不支持页面一键更新</Alert.Title>
-                    <Alert.Description>
-                      {data.selfUpdate.unsupportedReason}
-                    </Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              <ReleaseEntriesList
-                entries={data?.updates ?? []}
-                emptyHint="暂未获取到该版本的详细变更摘要，可点击下方链接查看 Release 说明。"
-              />
-
-              <Surface
-                variant="secondary"
-                className="rounded-xl border border-border/70 p-3"
-              >
-                <Disclosure
-                  isExpanded={
-                    manualCommandsExpanded || !data?.selfUpdate.supported
-                  }
-                  onExpandedChange={setManualCommandsExpanded}
-                >
-                  <Disclosure.Heading>
-                    <Disclosure.Trigger className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground">
-                      <span className="flex items-center gap-1.5">
-                        <Terminal className="size-3.5 text-muted" />
-                        <span>手动升级命令（Docker / Compose / 二进制）</span>
-                      </span>
-                      <Disclosure.Indicator />
-                    </Disclosure.Trigger>
-                  </Disclosure.Heading>
-                  <Disclosure.Content>
-                    <div className="mt-3 flex flex-col gap-2.5 text-xs">
-                      {(
-                        [
-                          { label: "Docker 镜像拉取", cmd: manualCommands.dockerPull },
-                          { label: "Docker Compose 滚动更新", cmd: manualCommands.dockerCompose },
-                          { label: "Linux 二进制替换安装", cmd: manualCommands.binaryInstall },
-                        ] as const
-                      ).map((item) => (
-                        <div key={item.label} className="flex flex-col gap-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-medium text-muted">
-                              {item.label}
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 min-w-0 px-2 text-[11px]"
-                              onPress={() =>
-                                void copyTextWithToast(item.cmd, `已复制「${item.label}」命令`)
-                              }
-                            >
-                              <Copy className="size-3" />
-                              复制
-                            </Button>
-                          </div>
-                          <pre className="overflow-x-auto rounded-lg bg-surface px-2.5 py-2 font-mono text-[11px] text-foreground">
-                            {item.cmd}
-                          </pre>
-                        </div>
-                      ))}
-                    </div>
-                  </Disclosure.Content>
-                </Disclosure>
-              </Surface>
-            </Modal.Body>
-            <Modal.Footer className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {targetLatestVersion && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={handleDismissLatestForever}
-                  >
-                    忽略此版本
-                  </Button>
-                )}
-                {data?.releaseUrl && (
-                  <a
-                    href={data.releaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
-                  >
-                    <span>Release 详情</span>
-                    <ArrowUpRightFromSquare className="size-3.5" />
-                  </a>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="secondary" onPress={handleCloseUpdateModal}>
-                  关闭
-                </Button>
-                {data?.selfUpdate.supported && targetLatestVersion && (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onPress={() => setConfirmUpdateOpen(true)}
-                  >
-                    <ArrowUpFromLine className="size-3.5" />
-                    一键更新到 {formatVersionTag(targetLatestVersion)}
-                  </Button>
-                )}
-              </div>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-
-      {/* 3. About / Version Management & Rollback Modal */}
-      <Modal.Backdrop
+      <AboutVersionModal
         isOpen={activeModal === "about"}
-        onOpenChange={(open) => {
-          if (!open) onManualModalChange(null);
+        onClose={() => onManualModalChange(null)}
+        isLoading={versionQuery.isLoading}
+        error={versionQuery.error}
+        data={data}
+        rolledBack={rolledBack}
+        isUpdatingPreferences={preferencesMutation.isPending}
+        onUpdatePreferences={(body) => preferencesMutation.mutate(body)}
+        isDismissingRollback={dismissRollbackNoticeMutation.isPending}
+        onDismissRollback={() => dismissRollbackNoticeMutation.mutate()}
+        rollbackTargets={rollbackTargets}
+        effectiveRollbackTargetId={effectiveRollbackTargetId}
+        onSelectRollbackTargetId={(id) => {
+          setSelectedRollbackTargetId(id);
+          setRestoreDatabase(false);
         }}
-        variant="blur"
-        isDismissable
-      >
-        <Modal.Container placement="center" size="lg" scroll="inside">
-          <Modal.Dialog aria-label="版本管理与故障回退">
-            <Modal.CloseTrigger />
-            <Modal.Header>
-              <div className="flex items-center gap-2.5">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                  <ShieldCheck className="size-5" />
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <Modal.Heading>版本管理与故障回退</Modal.Heading>
-                  <p className="text-xs text-muted">
-                    管理在线升级通道、查看崩溃取证日志并执行安全回退
-                  </p>
-                </div>
-              </div>
-            </Modal.Header>
+        selectedRollbackTarget={selectedRollbackTarget}
+        restoreDatabase={restoreDatabase}
+        onRestoreDatabaseChange={setRestoreDatabase}
+        onOpenRollbackConfirm={() => setConfirmRollbackOpen(true)}
+        isCheckingVersion={checkMutation.isPending}
+        onCheckVersion={() => checkMutation.mutate()}
+        onViewNewVersion={() => onManualModalChange("update")}
+      />
 
-            <Modal.Body className="flex flex-col gap-4">
-              {versionQuery.isLoading && !data ? (
-                <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted">
-                  <Spinner size="sm" />
-                  <span>正在加载版本与自更新状态…</span>
-                </div>
-              ) : !data ? (
-                <Alert status="danger">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>无法读取版本状态</Alert.Title>
-                    <Alert.Description>
-                      {getErrorMessage(versionQuery.error, "请稍后重试")}
-                    </Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              ) : (
-                <>
-                  {/* Version info <dl> */}
-                  <Surface
-                    variant="secondary"
-                    className="rounded-xl border border-border/70 p-3.5"
-                  >
-                    <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-xs sm:grid-cols-2">
-                      <div className="flex flex-col gap-1 sm:col-span-2">
-                        <dt className="text-muted">当前运行版本</dt>
-                        <dd className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-sm font-semibold text-foreground">
-                            {formatVersionTag(data.version)}
-                          </span>
-                          <Chip
-                            size="sm"
-                            variant="soft"
-                            color={data.selfUpdate.overrideActive ? "accent" : "default"}
-                          >
-                            {data.selfUpdate.overrideActive ? "在线升级版" : "内置初始版"}
-                          </Chip>
-                          {data.selfUpdate.supervised && (
-                            <Chip size="sm" variant="soft" color="success">
-                              看门狗守护中
-                            </Chip>
-                          )}
-                          {isPrerelease(data.version) && (
-                            <Chip size="sm" variant="soft" color="warning">
-                              预发布
-                            </Chip>
-                          )}
-                        </dd>
-                      </div>
-
-                      <div className="flex flex-col gap-0.5">
-                        <dt className="text-muted">基础版本</dt>
-                        <dd className="font-mono font-medium text-foreground">
-                          {formatVersionTag(data.selfUpdate.baseVersion)}
-                        </dd>
-                      </div>
-
-                      <div className="flex flex-col gap-0.5">
-                        <dt className="text-muted">上一稳定版</dt>
-                        <dd className="font-mono font-medium text-foreground">
-                          {data.selfUpdate.previousStableVersion
-                            ? formatVersionTag(data.selfUpdate.previousStableVersion)
-                            : "暂无"}
-                        </dd>
-                      </div>
-
-                      <div className="flex flex-col gap-0.5 sm:col-span-2">
-                        <dt className="text-muted">仓库来源</dt>
-                        <dd className="break-all font-mono text-foreground">
-                          {data.repoSlug ||
-                            "未绑定（设置 UPDATE_REPO 后开启在线检查）"}
-                        </dd>
-                      </div>
-
-                      <div className="flex flex-col gap-0.5 sm:col-span-2">
-                        <dt className="text-muted">上次检查时间</dt>
-                        <dd className="text-foreground tabular-nums">
-                          {data.checkedAt ? formatDateTime(data.checkedAt) : "尚未检查"}
-                        </dd>
-                        {data.checkError && (
-                          <dd className="mt-1 break-all text-danger">
-                            检查报错：{data.checkError}
-                          </dd>
-                        )}
-                      </div>
-                    </dl>
-                  </Surface>
-
-                  {/* Update Preferences */}
-                  <Surface
-                    variant="secondary"
-                    className="flex flex-col gap-3 rounded-xl border border-border/70 p-3.5"
-                  >
-                    <div className="text-xs font-semibold text-foreground">
-                      更新偏好设置
-                    </div>
-
-                    <Switch
-                      size="sm"
-                      isSelected={data.updateCheckEnabled}
-                      isDisabled={preferencesMutation.isPending}
-                      onChange={(checked) =>
-                        preferencesMutation.mutate({ updateCheckEnabled: checked })
-                      }
-                    >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      <Switch.Content>
-                        <Label className="text-xs font-medium">自动检查更新</Label>
-                        <span className="text-[11px] text-muted">
-                          定期在后台检测新版本并在控制台提醒
-                        </span>
-                      </Switch.Content>
-                    </Switch>
-
-                    <Separator />
-
-                    <Select
-                      fullWidth
-                      aria-label="更新通道"
-                      value={data.updateChannel}
-                      isDisabled={preferencesMutation.isPending}
-                      onChange={(val) => {
-                        if (val) {
-                          preferencesMutation.mutate({
-                            updateChannel: String(val) as UpdateChannel,
-                          });
-                        }
-                      }}
-                    >
-                      <Label className="text-xs font-medium">更新通道</Label>
-                      <Select.Trigger>
-                        <Select.Value />
-                        <Select.Indicator />
-                      </Select.Trigger>
-                      <Select.Popover>
-                        <ListBox>
-                          <ListBox.Item
-                            id="stable"
-                            textValue="稳定版（仅正式发版）"
-                          >
-                            稳定版（仅正式发版）
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                          <ListBox.Item
-                            id="prerelease"
-                            textValue="测试/预发布版（含 beta / rc）"
-                          >
-                            测试/预发布版（含 beta / rc）
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                        </ListBox>
-                      </Select.Popover>
-                    </Select>
-                  </Surface>
-
-                  {/* Auto-Rollback Forensics Card */}
-                  {rolledBack && (
-                    <Alert status="warning" data-testid="about-rollback-forensics">
-                      <Alert.Indicator />
-                      <Alert.Content>
-                        <div className="flex flex-col gap-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <Alert.Title>
-                              自动回退取证：{formatVersionTag(rolledBack.failedVersion)} →{" "}
-                              {formatVersionTag(rolledBack.restoredVersion)}
-                            </Alert.Title>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              isPending={dismissRollbackNoticeMutation.isPending}
-                              onPress={() => dismissRollbackNoticeMutation.mutate()}
-                            >
-                              清理失败记录
-                            </Button>
-                          </div>
-
-                          <Alert.Description>
-                            <div className="flex flex-col gap-1 text-xs">
-                              <span>失败原因：{rolledBack.reason}</span>
-                              <span>
-                                数据库状态：
-                                {rolledBack.databaseRestored
-                                  ? "已自动恢复升级前 SQLite 快照"
-                                  : "保留当前数据（仅回退二进制）"}
-                              </span>
-                              <span className="tabular-nums">
-                                发生时间：{formatDateTime(rolledBack.occurredAt)}
-                              </span>
-                            </div>
-                          </Alert.Description>
-
-                          {rolledBack.crashLogTail && (
-                            <CrashLogForensicsBlock
-                              crashLogTail={rolledBack.crashLogTail}
-                              defaultExpanded
-                            />
-                          )}
-                        </div>
-                      </Alert.Content>
-                    </Alert>
-                  )}
-
-                  {/* Manual Rollback Section */}
-                  {rollbackTargets.length > 0 && (
-                    <Surface
-                      variant="secondary"
-                      className="flex flex-col gap-3 rounded-xl border border-warning/40 p-3.5"
-                      data-testid="manual-rollback-section"
-                    >
-                      <div className="flex items-center gap-2">
-                        <ArrowRotateLeft className="size-4 text-warning" />
-                        <span className="text-xs font-semibold text-foreground">
-                          手动版本回退
-                        </span>
-                      </div>
-
-                      <Select
-                        fullWidth
-                        aria-label="选择回退目标"
-                        value={effectiveRollbackTargetId}
-                        onChange={(val) => {
-                          if (val) {
-                            setSelectedRollbackTargetId(String(val));
-                            setRestoreDatabase(false);
-                          }
-                        }}
-                      >
-                        <Label className="text-xs">回退目标版本</Label>
-                        <Select.Trigger>
-                          <Select.Value />
-                          <Select.Indicator />
-                        </Select.Trigger>
-                        <Select.Popover>
-                          <ListBox>
-                            {rollbackTargets.map((target) => {
-                              const label = formatRollbackTargetLabel(target);
-                              return (
-                                <ListBox.Item
-                                  key={target.id}
-                                  id={target.id}
-                                  textValue={label}
-                                >
-                                  {label}
-                                  <ListBox.ItemIndicator />
-                                </ListBox.Item>
-                              );
-                            })}
-                          </ListBox>
-                        </Select.Popover>
-                      </Select>
-
-                      {selectedRollbackTarget?.hasDatabaseBackup && (
-                        <div className="rounded-xl border border-border/70 bg-surface p-3">
-                          <Switch
-                            size="sm"
-                            isSelected={restoreDatabase}
-                            onChange={setRestoreDatabase}
-                          >
-                            <Switch.Control>
-                              <Switch.Thumb />
-                            </Switch.Control>
-                            <Switch.Content>
-                              <Label className="flex items-center gap-1.5 text-xs font-medium">
-                                <Database className="size-3.5 text-muted" />
-                                <span>同时恢复升级前的 SQLite 数据快照</span>
-                              </Label>
-                              <span className="mt-0.5 block font-mono text-[11px] text-foreground/80">
-                                {selectedRollbackTarget.backupFileName || "sqlite-backup.db"}
-                                {typeof selectedRollbackTarget.backupSizeBytes === "number"
-                                  ? ` · ${formatBytes(selectedRollbackTarget.backupSizeBytes)}`
-                                  : ""}
-                                {selectedRollbackTarget.backupCreatedAt
-                                  ? ` · ${formatDateTime(selectedRollbackTarget.backupCreatedAt)}`
-                                  : ""}
-                              </span>
-                              <span className="mt-1 block text-[11px] leading-relaxed text-muted">
-                                默认仅回退程序以保留期间数据，若跨库结构迁移异常可勾选连库回退。
-                              </span>
-                            </Switch.Content>
-                          </Switch>
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-end">
-                        <Button
-                          size="sm"
-                          variant="danger-soft"
-                          isDisabled={!selectedRollbackTarget}
-                          onPress={() => setConfirmRollbackOpen(true)}
-                        >
-                          <ArrowRotateLeft className="size-3.5" />
-                          回退并平滑重启
-                        </Button>
-                      </div>
-                    </Surface>
-                  )}
-                </>
-              )}
-            </Modal.Body>
-
-            <Modal.Footer className="flex flex-wrap items-center justify-between gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                isPending={checkMutation.isPending}
-                onPress={() => checkMutation.mutate()}
-              >
-                <ArrowsRotateRight className="size-3.5" />
-                立即检查
-              </Button>
-
-              <div className="flex items-center gap-2">
-                {data?.updateAvailable && data.latestVersion && (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onPress={() => onManualModalChange("update")}
-                  >
-                    查看新版本
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => onManualModalChange(null)}
-                >
-                  关闭
-                </Button>
-              </div>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-
-      {/* 4. Non-dismissable Real-Time Progress Modal */}
-      <Modal.Backdrop
-        isOpen={activeModal === "progress"}
-        onOpenChange={(open) => {
-          if (!open && canCloseProgress) {
-            handleCloseProgress();
+      <ProgressAndConfirmModals
+        progressOpen={activeModal === "progress"}
+        canCloseProgress={canCloseProgress}
+        onCloseProgress={handleCloseProgress}
+        progressKind={progressKind}
+        restartOutcome={restartOutcome}
+        data={data}
+        pendingRestart={pendingRestart}
+        targetLatestVersion={targetLatestVersion}
+        progressData={progressData}
+        elapsedSec={elapsedSec}
+        rolledBack={rolledBack}
+        confirmUpdateOpen={confirmUpdateOpen}
+        onConfirmUpdateOpenChange={setConfirmUpdateOpen}
+        isStartingUpdate={startUpdateMutation.isPending}
+        onConfirmStartUpdate={() => {
+          if (targetLatestVersion) {
+            startUpdateMutation.mutate(targetLatestVersion);
           }
         }}
-        variant="blur"
-        isDismissable={canCloseProgress}
-        isKeyboardDismissDisabled={!canCloseProgress}
-      >
-        <Modal.Container placement="center" size="md">
-          <Modal.Dialog
-            aria-label={progressKind === "rollback" ? "版本回退进度" : "版本更新进度"}
-          >
-            <Modal.Header>
-              <Modal.Heading>
-                {restartOutcome === "done"
-                  ? `已切换至 ${formatVersionTag(data?.version || pendingRestart?.target)}`
-                  : restartOutcome === "rolled_back"
-                    ? "启动异常，已触发看门狗自动回退"
-                    : restartOutcome === "failed"
-                      ? progressKind === "rollback"
-                        ? "版本回退失败"
-                        : "在线更新失败"
-                      : progressKind === "rollback"
-                        ? `正在回退至 ${formatVersionTag(pendingRestart?.target)}`
-                        : `正在更新至 ${formatVersionTag(
-                            pendingRestart?.target ||
-                              data?.selfUpdate.targetVersion ||
-                              targetLatestVersion,
-                          )}`}
-              </Modal.Heading>
-            </Modal.Header>
-
-            <Modal.Body className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <ProgressBar
-                  aria-label="更新执行进度"
-                  value={
-                    restartOutcome === "done"
-                      ? 100
-                      : (progressData.percent ?? 0)
-                  }
-                  isIndeterminate={
-                    restartOutcome === "waiting" && progressData.percent === null
-                  }
-                  size="sm"
-                  color={
-                    restartOutcome === "failed"
-                      ? "danger"
-                      : restartOutcome === "rolled_back"
-                        ? "warning"
-                        : restartOutcome === "done"
-                          ? "success"
-                          : "accent"
-                  }
-                >
-                  <ProgressBar.Track>
-                    <ProgressBar.Fill />
-                  </ProgressBar.Track>
-                </ProgressBar>
-
-                <div className="flex items-center justify-between text-[11px] text-muted tabular-nums">
-                  <span>
-                    {data?.selfUpdate.phase === "downloading" &&
-                    (data.selfUpdate.doneBytes > 0 || data.selfUpdate.totalBytes > 0)
-                      ? data.selfUpdate.totalBytes > 0
-                        ? `已下载 ${formatBytes(data.selfUpdate.doneBytes)} / ${formatBytes(
-                            data.selfUpdate.totalBytes,
-                          )}`
-                        : `已下载 ${formatBytes(data.selfUpdate.doneBytes)}`
-                      : restartOutcome === "waiting"
-                        ? "正在与网关同步实时阶段状态…"
-                        : restartOutcome === "done"
-                          ? "新版本已通过健康检查"
-                          : "流程已结束"}
-                  </span>
-                  <span>已等待 {elapsedSec}s</span>
-                </div>
-              </div>
-
-              <StepChecklist steps={progressData.steps} />
-
-              {restartOutcome === "done" && (
-                <Alert status="success">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>切换完成，正在刷新页面</Alert.Title>
-                    <Alert.Description>
-                      网关已稳定运行于{" "}
-                      {formatVersionTag(data?.version || pendingRestart?.target)}。
-                    </Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              {restartOutcome === "rolled_back" && (
-                <Alert status="warning">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <div className="flex flex-col gap-1.5">
-                      <Alert.Title>
-                        看门狗已自动恢复至{" "}
-                        {formatVersionTag(
-                          rolledBack?.restoredVersion || data?.version,
-                        )}
-                      </Alert.Title>
-                      <Alert.Description>
-                        {rolledBack?.reason || "新版本启动或健康检查超时，服务已自动回退。"}
-                      </Alert.Description>
-                      {rolledBack?.crashLogTail && (
-                        <CrashLogForensicsBlock
-                          crashLogTail={rolledBack.crashLogTail}
-                          defaultExpanded
-                        />
-                      )}
-                    </div>
-                  </Alert.Content>
-                </Alert>
-              )}
-
-              {restartOutcome === "failed" && (
-                <Alert status="danger">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>当前运行中的网关未受影响</Alert.Title>
-                    <Alert.Description>
-                      {data?.selfUpdate.error || "更新未能完成，请检查网络或安装包校验后重试。"}
-                    </Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              )}
-            </Modal.Body>
-
-            <Modal.Footer className="flex items-center justify-between gap-2">
-              {canCloseProgress ? (
-                <>
-                  <span className="text-xs text-muted">
-                    {restartOutcome === "done" ? "即将自动刷新控制台" : "可安全关闭此窗口"}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {restartOutcome === "done" && (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onPress={() => window.location.reload()}
-                      >
-                        立即刷新
-                      </Button>
-                    )}
-                    <Button size="sm" variant="secondary" onPress={handleCloseProgress}>
-                      关闭
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <span className="text-xs text-muted">
-                  请勿关闭或刷新浏览器，重启期间将自动检测恢复状态…
-                </span>
-              )}
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-
-      {/* Update Confirmation AlertDialog */}
-      <AlertDialog.Backdrop
-        isOpen={confirmUpdateOpen}
-        onOpenChange={setConfirmUpdateOpen}
-        variant="blur"
-      >
-        <AlertDialog.Container placement="center" size="md">
-          <AlertDialog.Dialog aria-label="确认一键更新">
-            <AlertDialog.Header>
-              <AlertDialog.Icon status="accent" />
-              <AlertDialog.Heading>
-                确认一键更新到 {formatVersionTag(targetLatestVersion)}？
-              </AlertDialog.Heading>
-            </AlertDialog.Header>
-            <AlertDialog.Body>
-              <div className="flex flex-col gap-2 text-xs leading-relaxed text-muted">
-                <p>更新引擎将按以下安全流水线执行无损升级：</p>
-                <ul className="list-disc space-y-1 pl-4 text-foreground/90">
-                  <li>下载发布包并强制校验 SHA-256 完整性摘要；</li>
-                  <li>
-                    启动切换前执行 <code className="font-mono">--self-test</code>{" "}
-                    预检，验证二进制完整性与兼容性；
-                  </li>
-                  <li>切换前自动备份当前 SQLite 数据库快照以供回退；</li>
-                  <li>
-                    平滑排空在途请求（最多等待{" "}
-                    <span className="font-mono font-medium">
-                      {data?.selfUpdate.graceSec ?? 30}s
-                    </span>
-                    ）后重启服务；
-                  </li>
-                  <li>
-                    看门狗自愈回退保障：若新版本启动崩溃或健康检查失败，将自动回退至上一稳定版本。
-                  </li>
-                </ul>
-              </div>
-            </AlertDialog.Body>
-            <AlertDialog.Footer className="flex gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onPress={() => setConfirmUpdateOpen(false)}
-              >
-                取消
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                isPending={startUpdateMutation.isPending}
-                onPress={() => {
-                  if (targetLatestVersion) {
-                    startUpdateMutation.mutate(targetLatestVersion);
-                  }
-                }}
-              >
-                确认并开始更新
-              </Button>
-            </AlertDialog.Footer>
-          </AlertDialog.Dialog>
-        </AlertDialog.Container>
-      </AlertDialog.Backdrop>
-
-      {/* Manual Rollback Confirmation AlertDialog */}
-      <AlertDialog.Backdrop
-        isOpen={confirmRollbackOpen}
-        onOpenChange={setConfirmRollbackOpen}
-        variant="blur"
-      >
-        <AlertDialog.Container placement="center" size="md">
-          <AlertDialog.Dialog aria-label="确认版本回退">
-            <AlertDialog.Header>
-              <AlertDialog.Icon status="warning" />
-              <AlertDialog.Heading>
-                确认回退至{" "}
-                {selectedRollbackTarget
-                  ? formatVersionTag(selectedRollbackTarget.version)
-                  : "选定版本"}
-                ？
-              </AlertDialog.Heading>
-            </AlertDialog.Header>
-            <AlertDialog.Body>
-              <div className="flex flex-col gap-2 text-xs leading-relaxed text-muted">
-                <p>
-                  网关将在最多{" "}
-                  <span className="font-mono font-medium text-foreground">
-                    {data?.selfUpdate.graceSec ?? 30}s
-                  </span>{" "}
-                  排空在途请求后平滑重启并切换至目标版本。
-                </p>
-                {restoreDatabase && selectedRollbackTarget?.hasDatabaseBackup ? (
-                  <Alert status="warning">
-                    <Alert.Indicator />
-                    <Alert.Content>
-                      <Alert.Title>已勾选连库回退</Alert.Title>
-                      <Alert.Description>
-                        将使用快照{" "}
-                        <span className="font-mono">
-                          {selectedRollbackTarget.backupFileName || "sqlite-backup.db"}
-                        </span>{" "}
-                        覆盖当前 SQLite 数据库，升级后产生的新配置与日志将丢失。
-                      </Alert.Description>
-                    </Alert.Content>
-                  </Alert>
-                ) : (
-                  <p className="text-foreground/85">
-                    本次仅回退网关程序，当前 SQLite 数据库与配置将完整保留。
-                  </p>
-                )}
-              </div>
-            </AlertDialog.Body>
-            <AlertDialog.Footer className="flex gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onPress={() => setConfirmRollbackOpen(false)}
-              >
-                取消
-              </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                isPending={rollbackMutation.isPending}
-                onPress={() => {
-                  if (selectedRollbackTarget) {
-                    rollbackMutation.mutate({
-                      targetId: selectedRollbackTarget.id,
-                      targetVersion: selectedRollbackTarget.version,
-                      restoreDatabase:
-                        Boolean(selectedRollbackTarget.hasDatabaseBackup) &&
-                        restoreDatabase,
-                    });
-                  }
-                }}
-              >
-                确认回退并重启
-              </Button>
-            </AlertDialog.Footer>
-          </AlertDialog.Dialog>
-        </AlertDialog.Container>
-      </AlertDialog.Backdrop>
+        confirmRollbackOpen={confirmRollbackOpen}
+        onConfirmRollbackOpenChange={setConfirmRollbackOpen}
+        selectedRollbackTarget={selectedRollbackTarget}
+        restoreDatabase={restoreDatabase}
+        isRollingBack={rollbackMutation.isPending}
+        onConfirmRollback={() => {
+          if (selectedRollbackTarget) {
+            rollbackMutation.mutate({
+              targetId: selectedRollbackTarget.id,
+              targetVersion: selectedRollbackTarget.version,
+              restoreDatabase:
+                Boolean(selectedRollbackTarget.hasDatabaseBackup) && restoreDatabase,
+            });
+          }
+        }}
+      />
     </>
   );
 }

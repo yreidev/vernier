@@ -1,17 +1,8 @@
-// @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LogsPage } from "../pages/LogsPage";
 import { apiClient } from "../api/client";
-
-if (typeof globalThis.CSS === "undefined") {
-  // @ts-expect-error polyfill for JSDOM
-  globalThis.CSS = {};
-}
-if (typeof globalThis.CSS.escape !== "function") {
-  globalThis.CSS.escape = (val: string) => String(val).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
-}
 
 describe("LogsPage status filter tabs and drawer stability", () => {
   const getSpy = vi.spyOn(apiClient, "GET");

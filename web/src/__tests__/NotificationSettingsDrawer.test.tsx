@@ -1,17 +1,8 @@
-// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotificationSettingsDrawer } from "../components/shell/NotificationSettingsDrawer";
 import { apiClient } from "../api/client";
-
-if (typeof globalThis.CSS === "undefined") {
-  // @ts-expect-error polyfill for JSDOM
-  globalThis.CSS = {};
-}
-if (typeof globalThis.CSS.escape !== "function") {
-  globalThis.CSS.escape = (val: string) => String(val).replace(/[^a-zA-Z0-9_-]/g, "\\$&");
-}
 
 describe("NotificationSettingsDrawer", () => {
   const getSpy = vi.spyOn(apiClient, "GET");
