@@ -5,6 +5,19 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.6] - 2026-12-04
+
+完成全栈架构降熵治理、领域单一事实源（SSoT）归一、前后端核心模块拆解与可执行架构防回归守护，并修复 Server酱 Max 回调预览域名及入口计费缓存折扣偏差。
+
+### 问题修复与规范归一
+- **Server酱 Max 入口域名 SSoT 修复**：`ServerChanMaxSettingsView` 新增后端解析字段 `resolvedBaseUrl`，控制台 `NotificationSettingsDrawer` 直接展示服务端计算的真实 `.max.ft07.com` 推送端点，消除此前硬编码 `.push.ft07.com` 的前后不一致问题。
+- **计费与错误响应权威收口**：全链路统一使用 `domain.EstimateCostUSD`（计入 Prompt Cache 读写折扣与渠道×分组双因子成本倍率）计算参考费用，同步修正数据面入口日志未扣减缓存折扣的偏差；跨协议错误输出收敛至 `protocol.WriteError`。
+
+### 架构治理与可维护性提升
+- **依赖解耦与领域归一**：将身份 ID 生成、密钥脱敏、UTF-8 截断、Taipei 时区、Client Token 哈希与执行契约 `domain.ExecutionEngine`（`ExecRequest`/`RawExecRequest`/`ExecResult`）收敛至 `internal/domain`，彻底消除 `internal/store -> internal/notify` 反向依赖及 `cmd/vernier` 冗余适配器。
+- **核心巨型模块拆解**：按业务边界拆分 `internal/store`（6 个持久域模块）、`internal/admin`（7 个控制面域模块）、`internal/executor`（抽出 `probe_sync.go` 与 `flow_common.go`），并将前端 `UpstreamsPage`、`GroupsPage`、`VersionUpdateCenter` 拆分为领域子组件，同时在 `web/vite.config.ts` 集中统一 Vitest 测试环境配置。
+- **可执行防回归守护（`arch_test.go` & `Makefile`）**：新增包分层与无环依赖检查、非测试手写源码行数预算门限、`gofmt` 检查与三端版本号一致性校验（`release.DefaultVersion == web/package.json == docs/CHANGELOG.md`），并在 `Makefile check` 纳入 `check-spec` 与 `go vet`。
+
 ## [0.1.0-beta.5] - 2026-12-04
 
 新增上游渠道与密钥全市场余额检测、原生 Claude Code Hub（`cch`）渠道适配、Server酱 Max 告警推送与交互回调，以及请求日志上游渠道展示能力。
