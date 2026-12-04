@@ -6,8 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/yreidev/vernier/internal/domain"
 )
 
@@ -192,7 +190,7 @@ func (b *FlowBus) recentNewestFirstLocked() []domain.LiveRouteFlow {
 // queue, system) into the 200-entry ring buffer.
 func (b *FlowBus) RecordSystemEvent(ev domain.SystemEvent) {
 	if ev.ID == "" {
-		ev.ID = uuid.NewString()
+		ev.ID = domain.NewID("ev")
 	}
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = b.now().UTC()

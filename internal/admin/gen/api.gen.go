@@ -1315,6 +1315,7 @@ type ServerChanMaxSettingsView struct {
 	NotifyOnError     bool                       `json:"notifyOnError"`
 	NotifyOnLow       bool                       `json:"notifyOnLow"`
 	NotifyOnRecovered bool                       `json:"notifyOnRecovered"`
+	ResolvedBaseUrl   string                     `json:"resolvedBaseUrl"`
 	SendKeyHint       string                     `json:"sendKeyHint"`
 	SendKeySource     ServerChanMaxSendKeySource `json:"sendKeySource"`
 	Tags              []string                   `json:"tags"`

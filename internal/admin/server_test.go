@@ -17,7 +17,6 @@ import (
 
 	"github.com/yreidev/vernier/internal/admin/gen"
 	"github.com/yreidev/vernier/internal/domain"
-	"github.com/yreidev/vernier/internal/notify"
 	"github.com/yreidev/vernier/internal/ratelimit"
 	"github.com/yreidev/vernier/internal/selfupdate"
 	"github.com/yreidev/vernier/internal/telemetry"
@@ -281,7 +280,7 @@ func (f *fakeStore) UpdateUpstreamMgmtAuthAndSync(
 	}
 	if mgmtTokenPlain != "" {
 		u.MgmtTokenPlain = mgmtTokenPlain
-		u.MgmtTokenHint = maskSecret(mgmtTokenPlain)
+		u.MgmtTokenHint = domain.MaskSecret(mgmtTokenPlain)
 		if u.UpstreamType == "" || u.UpstreamType == domain.UpstreamTypeAuto {
 			u.UpstreamType = domain.UpstreamTypeNewAPI
 		}
@@ -383,11 +382,18 @@ func (f *fakeStore) GetServerChanMaxSettings(_ context.Context, envFallbackSendK
 		envKey := strings.TrimSpace(envFallbackSendKey)
 		cp.SendKeyPlain = envKey
 		cp.HasSendKey = true
-		cp.SendKeyHint = maskSecret(envKey)
+		cp.SendKeyHint = domain.MaskSecret(envKey)
 		cp.SendKeySource = "env"
 	} else if cp.SendKeyPlain != "" {
 		cp.HasSendKey = true
 		cp.SendKeySource = "db"
+	}
+	if cp.Endpoint != "" {
+		cp.ResolvedEndpoint = cp.Endpoint
+	} else if cp.SendKeyPlain != "" {
+		if _, base, err := domain.ParseServerChanSendKey(cp.SendKeyPlain); err == nil {
+			cp.ResolvedEndpoint = base
+		}
 	}
 	return &cp, nil
 }
@@ -407,20 +413,27 @@ func (f *fakeStore) SaveServerChanMaxSettings(_ context.Context, in *domain.Serv
 		cur.SendKeySource = ""
 	} else if strings.TrimSpace(in.SendKeyPlain) != "" {
 		sk := strings.TrimSpace(in.SendKeyPlain)
-		if _, _, err := notify.ParseSendKey(sk); err != nil {
+		if _, _, err := domain.ParseServerChanSendKey(sk); err != nil {
 			return nil, ErrInvalidInput
 		}
 		cur.SendKeyPlain = sk
-		cur.SendKeyHint = maskSecret(sk)
+		cur.SendKeyHint = domain.MaskSecret(sk)
 		cur.HasSendKey = true
 		cur.SendKeySource = "db"
 	}
-	tags, err := notify.NormalizeTags(in.Tags)
+	tags, err := domain.NormalizeNotificationTags(in.Tags)
 	if err != nil {
 		return nil, ErrInvalidInput
 	}
 	cur.Enabled = in.Enabled
 	cur.Endpoint = strings.TrimRight(strings.TrimSpace(in.Endpoint), "/")
+	if cur.Endpoint != "" {
+		cur.ResolvedEndpoint = cur.Endpoint
+	} else if cur.SendKeyPlain != "" {
+		if _, base, err := domain.ParseServerChanSendKey(cur.SendKeyPlain); err == nil {
+			cur.ResolvedEndpoint = base
+		}
+	}
 	cur.Tags = tags
 	cur.ConsoleURL = strings.TrimRight(strings.TrimSpace(in.ConsoleURL), "/")
 	cur.ActionMotionEnabled = cur.ConsoleURL != ""
@@ -2530,7 +2543,7 @@ func TestAdmin_BalanceChecksAndServerChanMaxSettings(t *testing.T) {
 	}
 	var scView gen.ServerChanMaxSettingsView
 	_ = json.Unmarshal(rec.Body.Bytes(), &scView)
-	if scView.SendKeySource != gen.ServerChanMaxSendKeySourceEnv || scView.Uid != "99" || !scView.HasSendKey {
+	if scView.SendKeySource != gen.ServerChanMaxSendKeySourceEnv || scView.Uid != "99" || !scView.HasSendKey || scView.ResolvedBaseUrl != "https://99.max.ft07.com" {
 		t.Fatalf("unexpected env fallback view: %+v", scView)
 	}
 

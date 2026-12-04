@@ -165,7 +165,7 @@ func (s *Store) SeedDefaults(ctx context.Context) error {
 		rows := make([]modelPriceRow, 0, len(defaults))
 		for _, p := range defaults {
 			rows = append(rows, modelPriceRow{
-				ID:               NewID("mp"),
+				ID:               domain.NewID("mp"),
 				ModelPattern:     p.ModelPattern,
 				Vendor:           p.Vendor,
 				InputPerMillion:  p.InputPerMillion,
@@ -190,7 +190,7 @@ func (s *Store) SeedDefaults(ctx context.Context) error {
 		for _, r := range defaults {
 			id := strings.TrimSpace(r.ID)
 			if id == "" {
-				id = NewID("er")
+				id = domain.NewID("er")
 			}
 			rows = append(rows, errorRuleRow{
 				ID:                 id,

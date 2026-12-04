@@ -340,7 +340,7 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 		}
 		syncCfg.LastSyncedAt = &now
 		syncCfg.LastSyncStatus = "error"
-		syncCfg.LastSyncMessage = truncateStr(err.Error(), 200)
+		syncCfg.LastSyncMessage = domain.TruncateRunes(err.Error(), 200)
 		_, _ = s.store.UpdateUpstreamMgmtAuthAndSync(ctx, upstream.ID, "", "", &syncCfg)
 		return nil, err
 	}
@@ -460,11 +460,11 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 						keyName = "vernier [" + gName + "]"
 					}
 					nk := &domain.UpstreamKey{
-						ID:                  newSyncEntityID("uk"),
+						ID:                  domain.NewID("uk"),
 						UpstreamID:          upstream.ID,
 						Name:                keyName,
 						SecretPlain:         secret,
-						SecretHint:          maskSecretHint(secret),
+						SecretHint:          domain.MaskSecret(secret),
 						MaxConcurrency:      defaultMaxConc,
 						ModelAllowlist:      finalModels,
 						ModelSyncExclusions: []string{},
@@ -533,11 +533,11 @@ func (s *Service) SyncNewAPIGroups(ctx context.Context, upstreamID string, in Ne
 						itemErr = secErr
 					} else {
 						nk := &domain.UpstreamKey{
-							ID:                  newSyncEntityID("uk"),
+							ID:                  domain.NewID("uk"),
 							UpstreamID:          upstream.ID,
 							Name:                "vernier [" + gName + "]",
 							SecretPlain:         secret,
-							SecretHint:          maskSecretHint(secret),
+							SecretHint:          domain.MaskSecret(secret),
 							MaxConcurrency:      defaultMaxConc,
 							ModelAllowlist:      finalModels,
 							ModelSyncExclusions: []string{},
@@ -834,7 +834,7 @@ func NormalizeGroupSlug(group string) string {
 	}
 	slug := strings.Trim(b.String(), "-")
 	if slug == "" {
-		slug = "grp-" + newSyncEntityID("s")[:10]
+		slug = "grp-" + domain.NewID("s")[:10]
 	}
 	return slug
 }
@@ -860,7 +860,7 @@ func (s *Service) findOrCreateRouteGroupForUpstreamGroup(
 	}
 
 	newGrp := &domain.RouteGroup{
-		ID:                    newSyncEntityID("grp"),
+		ID:                    domain.NewID("grp"),
 		Slug:                  normSlug,
 		Name:                  upstreamGroup,
 		Description:           fmt.Sprintf("Synced from %s [%s]", upstreamName, upstreamGroup),

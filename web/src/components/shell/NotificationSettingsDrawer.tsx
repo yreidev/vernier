@@ -254,7 +254,7 @@ export function NotificationSettingsDrawer({
                   />
                   <Description className="text-xs">
                     {view?.uid
-                      ? `已识别 UID ${view.uid}（默认通道 https://${view.uid}.push.ft07.com）`
+                      ? `已识别 UID ${view.uid}（默认通道 ${view.resolvedBaseUrl || `https://${view.uid}.max.ft07.com`}）`
                       : "格式为 scx-<数字UID>-<16~64位字母数字>，也支持环境变量 SERVERCHAN_SENDKEY"}
                   </Description>
                 </TextField>
@@ -289,8 +289,8 @@ export function NotificationSettingsDrawer({
                     <Input
                       placeholder={
                         view?.uid
-                          ? `默认 https://${view.uid}.push.ft07.com`
-                          : "https://<uid>.push.ft07.com"
+                          ? `默认 ${view.resolvedBaseUrl || `https://${view.uid}.max.ft07.com`}`
+                          : "https://<uid>.max.ft07.com"
                       }
                       className="font-mono text-xs"
                     />

@@ -9,7 +9,6 @@ import (
 
 	"github.com/yreidev/vernier/internal/admin/gen"
 	"github.com/yreidev/vernier/internal/domain"
-	"github.com/yreidev/vernier/internal/notify"
 	"github.com/yreidev/vernier/internal/upstreamsync"
 )
 
@@ -97,13 +96,13 @@ func (s *Server) UpdateServerChanMaxSettings(ctx context.Context, request gen.Up
 	b := request.Body
 
 	if sk := strings.TrimSpace(derefString(b.SendKey)); sk != "" {
-		if _, _, err := notify.ParseSendKey(sk); err != nil {
+		if _, _, err := domain.ParseServerChanSendKey(sk); err != nil {
 			return gen.UpdateServerChanMaxSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", err.Error())}, nil
 		}
 	}
 	var tags []string
 	if b.Tags != nil {
-		normTags, err := notify.NormalizeTags(*b.Tags)
+		normTags, err := domain.NormalizeNotificationTags(*b.Tags)
 		if err != nil {
 			return gen.UpdateServerChanMaxSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", err.Error())}, nil
 		}
@@ -118,7 +117,7 @@ func (s *Server) UpdateServerChanMaxSettings(ctx context.Context, request gen.Up
 	}
 	consoleURL := strings.TrimRight(strings.TrimSpace(derefString(b.ActionBaseUrl)), "/")
 	if consoleURL != "" {
-		if _, ok := notify.IsPublicHTTPSURL(consoleURL); !ok {
+		if _, ok := domain.IsPublicHTTPSURL(consoleURL); !ok {
 			return gen.UpdateServerChanMaxSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", "actionBaseUrl 必须使用公网 HTTPS 地址（禁止 localhost 或私网 IP）")}, nil
 		}
 	}
@@ -222,10 +221,17 @@ func toServerChanMaxSettingsView(st *domain.ServerChanMaxSettings) gen.ServerCha
 		src = gen.ServerChanMaxSendKeySourceEnv
 	}
 	uid := ""
+	resolved := strings.TrimRight(strings.TrimSpace(st.ResolvedEndpoint), "/")
 	if st.SendKeyPlain != "" {
-		if parsedUID, _, err := notify.ParseSendKey(st.SendKeyPlain); err == nil {
+		if parsedUID, defaultBase, err := domain.ParseServerChanSendKey(st.SendKeyPlain); err == nil {
 			uid = parsedUID
+			if resolved == "" {
+				resolved = defaultBase
+			}
 		}
+	}
+	if strings.TrimSpace(st.Endpoint) != "" {
+		resolved = strings.TrimRight(strings.TrimSpace(st.Endpoint), "/")
 	}
 	view := gen.ServerChanMaxSettingsView{
 		Enabled:           st.Enabled,
@@ -234,6 +240,7 @@ func toServerChanMaxSettingsView(st *domain.ServerChanMaxSettings) gen.ServerCha
 		SendKeySource:     src,
 		Uid:               uid,
 		BaseUrl:           st.Endpoint,
+		ResolvedBaseUrl:   resolved,
 		Tags:              nonNilStrings(st.Tags),
 		NotifyOnLow:       st.NotifyOnBalanceLow,
 		NotifyOnEmpty:     st.NotifyOnBalanceEmpty,

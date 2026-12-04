@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/google/uuid"
+	"github.com/yreidev/vernier/internal/domain"
 )
 
 const (
@@ -74,25 +74,6 @@ func (c *Cipher) Decrypt(encoded string) (string, error) {
 	return string(plain), nil
 }
 
-// MaskSecret masks a secret keeping up to the first 6 and last 4 characters (INV-STORE-01),
-// while guaranteeing short secrets never reveal their full plaintext.
-func MaskSecret(plain string) string {
-	r := []rune(plain)
-	n := len(r)
-	switch {
-	case n == 0:
-		return ""
-	case n <= 4:
-		return "****"
-	case n <= 8:
-		return string(r[:1]) + "..." + string(r[n-1:])
-	case n <= 10:
-		return string(r[:2]) + "..." + string(r[n-2:])
-	default:
-		return string(r[:6]) + "..." + string(r[n-4:])
-	}
-}
-
 // HashToken computes the lowercase SHA-256 hex digest of a raw client token.
 func HashToken(plain string) string {
 	sum := sha256.Sum256([]byte(plain))
@@ -106,7 +87,7 @@ func TokenPrefix(plain string) string {
 		return ""
 	}
 	if len(r) <= 12 {
-		return MaskSecret(plain)
+		return domain.MaskSecret(plain)
 	}
 	return string(r[:12]) + "..."
 }
@@ -121,16 +102,4 @@ func GenerateClientToken() (plaintext, prefix, hash string, err error) {
 	prefix = TokenPrefix(plaintext)
 	hash = HashToken(plaintext)
 	return plaintext, prefix, hash, nil
-}
-
-// NewID generates a time-ordered UUIDv7 identifier with an optional prefix (e.g. "grp", "up", "uk", "ck", "req").
-func NewID(prefix string) string {
-	id, err := uuid.NewV7()
-	if err != nil {
-		id = uuid.New()
-	}
-	if prefix == "" {
-		return id.String()
-	}
-	return prefix + "_" + id.String()
 }

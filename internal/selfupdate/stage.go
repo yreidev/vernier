@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yreidev/vernier/internal/domain"
 	"github.com/yreidev/vernier/internal/release"
 )
 
@@ -528,10 +529,10 @@ func runBinarySelfTest(ctx context.Context, binPath, expectedVersion string, tim
 	out, err := cmd.CombinedOutput()
 	trimmed := strings.TrimSpace(string(out))
 	if err != nil {
-		return fmt.Errorf("%w: %v (output: %s)", ErrSelfTestFailed, err, truncateForError(trimmed, 512))
+		return fmt.Errorf("%w: %v (output: %s)", ErrSelfTestFailed, err, domain.TruncateRunes(trimmed, 512))
 	}
 	if !verifySelfTestOutput(trimmed, expectedVersion) {
-		return fmt.Errorf("%w: output did not report version %q (output: %s)", ErrSelfTestFailed, expectedVersion, truncateForError(trimmed, 512))
+		return fmt.Errorf("%w: output did not report version %q (output: %s)", ErrSelfTestFailed, expectedVersion, domain.TruncateRunes(trimmed, 512))
 	}
 	return nil
 }
@@ -633,11 +634,4 @@ func commitBinaryToSlot(stagedBin, slotBinPath string) error {
 	cleanup = false
 	syncDirBestEffort(slotDir)
 	return nil
-}
-
-func truncateForError(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "..."
 }

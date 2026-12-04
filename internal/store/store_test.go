@@ -186,13 +186,13 @@ func TestINV_STORE_01_EncryptionMaskingAndRestartConsistency(t *testing.T) {
 
 	// Verify MaskSecret never exposes full plaintext for short secrets.
 	for _, sample := range []string{"a", "ab", "abcd", "abcde", "12345678", "1234567890", "sk-1234567890"} {
-		masked := MaskSecret(sample)
+		masked := domain.MaskSecret(sample)
 		if masked == sample {
-			t.Fatalf("MaskSecret(%q) leaked full secret: %q", sample, masked)
+			t.Fatalf("domain.MaskSecret(%q) leaked full secret: %q", sample, masked)
 		}
 	}
-	if MaskSecret("") != "" {
-		t.Fatalf("MaskSecret(\"\") = %q, want empty", MaskSecret(""))
+	if domain.MaskSecret("") != "" {
+		t.Fatalf("domain.MaskSecret(\"\") = %q, want empty", domain.MaskSecret(""))
 	}
 
 	// Wrong master key must fail decryption.
@@ -786,7 +786,7 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 	if up.UpstreamType != domain.UpstreamTypeAuto {
 		t.Fatalf("UpstreamType = %q, want auto", up.UpstreamType)
 	}
-	if up.MgmtTokenPlain != mgmtPlain || up.MgmtTokenHint != MaskSecret(mgmtPlain) {
+	if up.MgmtTokenPlain != mgmtPlain || up.MgmtTokenHint != domain.MaskSecret(mgmtPlain) {
 		t.Fatalf("MgmtToken encryption/hint mismatch: plain=%q hint=%q", up.MgmtTokenPlain, up.MgmtTokenHint)
 	}
 	if up.SyncConfig.IntervalMinutes != 60 || !up.SyncConfig.ExcludeAutoGroup || !up.SyncConfig.AutoCreateGroups || !up.SyncConfig.AdoptExistingTokens {
@@ -812,7 +812,7 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateUpstream keep mgmt token: %v", err)
 	}
-	if upUpdated.MgmtTokenPlain != mgmtPlain || upUpdated.MgmtTokenHint != MaskSecret(mgmtPlain) {
+	if upUpdated.MgmtTokenPlain != mgmtPlain || upUpdated.MgmtTokenHint != domain.MaskSecret(mgmtPlain) {
 		t.Fatalf("UpdateUpstream did not preserve mgmt token: %+v", upUpdated)
 	}
 
@@ -844,7 +844,7 @@ func TestKeyGroupsUpstreamSyncAndConvenienceMethods(t *testing.T) {
 	if upAuthSynced.UpstreamType != domain.UpstreamTypeNewAPI ||
 		upAuthSynced.MgmtUserID != "2002" ||
 		upAuthSynced.MgmtTokenPlain != newMgmtTok ||
-		upAuthSynced.MgmtTokenHint != MaskSecret(newMgmtTok) ||
+		upAuthSynced.MgmtTokenHint != domain.MaskSecret(newMgmtTok) ||
 		!upAuthSynced.SyncConfig.AutoSyncEnabled ||
 		upAuthSynced.SyncConfig.IntervalMinutes != 60 ||
 		upAuthSynced.SyncConfig.LastSyncStatus != "ok" {

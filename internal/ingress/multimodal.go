@@ -371,7 +371,7 @@ func (h *Handler) recordRawExecLog(
 		UpstreamKeyID:    res.UpstreamKeyID,
 		StatusCode:       res.StatusCode,
 		ErrorClass:       res.ErrorClass,
-		ErrorMessage:     truncateString(res.ErrorMessage, maxErrorMessageLen),
+		ErrorMessage:     domain.TruncateUTF8Bytes(res.ErrorMessage, maxErrorMessageLen),
 		Attempts:         attempts,
 		Hedged:           res.Hedged,
 		HedgeWon:         res.HedgeWon,

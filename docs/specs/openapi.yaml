@@ -3501,6 +3501,7 @@ components:
         - sendKeySource
         - uid
         - baseUrl
+        - resolvedBaseUrl
         - tags
         - notifyOnLow
         - notifyOnEmpty
@@ -3520,6 +3521,8 @@ components:
         uid:
           type: string
         baseUrl:
+          type: string
+        resolvedBaseUrl:
           type: string
         tags:
           type: array

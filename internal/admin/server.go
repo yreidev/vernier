@@ -20,7 +20,6 @@ import (
 	"github.com/yreidev/vernier/internal/upstreamsync"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 )
 
 var (
@@ -914,7 +913,7 @@ func (s *Server) CreateErrorRule(ctx context.Context, request gen.CreateErrorRul
 
 	now := s.nowFn().UTC()
 	rule := &domain.ErrorRule{
-		ID:                 newID("er"),
+		ID:                 domain.NewID("er"),
 		Name:               name,
 		Priority:           derefIntDefault(b.Priority, 100),
 		Enabled:            derefBoolDefault(b.Enabled, true),
@@ -1051,7 +1050,7 @@ func (s *Server) CreateUpstream(ctx context.Context, request gen.CreateUpstreamR
 	mgmtToken := strings.TrimSpace(derefString(b.MgmtToken))
 	mgmtHint := ""
 	if mgmtToken != "" {
-		mgmtHint = maskSecret(mgmtToken)
+		mgmtHint = domain.MaskSecret(mgmtToken)
 	}
 	syncCfg := applySyncConfigInput(domain.DefaultUpstreamSyncConfig(), b.SyncConfig)
 	balCfg := applyBalanceConfigInput(domain.DefaultUpstreamBalanceConfig(), b.BalanceConfig)
@@ -1063,7 +1062,7 @@ func (s *Server) CreateUpstream(ctx context.Context, request gen.CreateUpstreamR
 
 	now := s.nowFn().UTC()
 	u := &domain.Upstream{
-		ID:                   newID("up"),
+		ID:                   domain.NewID("up"),
 		Name:                 name,
 		Protocol:             domain.Protocol(b.Protocol),
 		BaseURL:              baseURL,
@@ -1193,7 +1192,7 @@ func (s *Server) UpdateUpstream(ctx context.Context, request gen.UpdateUpstreamR
 		tok := strings.TrimSpace(*b.MgmtToken)
 		existing.ClearMgmtToken = false
 		existing.MgmtTokenPlain = tok
-		existing.MgmtTokenHint = maskSecret(tok)
+		existing.MgmtTokenHint = domain.MaskSecret(tok)
 	} else {
 		existing.ClearMgmtToken = false
 		existing.MgmtTokenPlain = ""
@@ -1529,11 +1528,11 @@ func (s *Server) CreateUpstreamKey(ctx context.Context, request gen.CreateUpstre
 		ratioSource = "manual"
 	}
 	k := &domain.UpstreamKey{
-		ID:                   newID("uk"),
+		ID:                   domain.NewID("uk"),
 		UpstreamID:           request.UpstreamId,
 		Name:                 name,
 		SecretPlain:          secret,
-		SecretHint:           maskSecret(secret),
+		SecretHint:           domain.MaskSecret(secret),
 		MaxConcurrency:       derefIntDefault(b.MaxConcurrency, 10),
 		RPMLimit:             clampNonNegativeInt(derefIntDefault(b.RpmLimit, 0)),
 		TPMLimit:             clampNonNegativeInt(derefIntDefault(b.TpmLimit, 0)),
@@ -1585,7 +1584,7 @@ func (s *Server) UpdateUpstreamKey(ctx context.Context, request gen.UpdateUpstre
 	if b.Secret != nil && strings.TrimSpace(*b.Secret) != "" {
 		sec := strings.TrimSpace(*b.Secret)
 		existing.SecretPlain = sec
-		existing.SecretHint = maskSecret(sec)
+		existing.SecretHint = domain.MaskSecret(sec)
 	} else {
 		existing.SecretPlain = ""
 	}
@@ -1878,7 +1877,7 @@ func (s *Server) CreateRouteGroup(ctx context.Context, request gen.CreateRouteGr
 	}
 
 	now := s.nowFn().UTC()
-	groupID := newID("grp")
+	groupID := domain.NewID("grp")
 	g := &domain.RouteGroup{
 		ID:                    groupID,
 		Slug:                  slug,
@@ -2086,7 +2085,7 @@ func (s *Server) SimulateRouteGroup(ctx context.Context, request gen.SimulateRou
 
 	seed := strings.TrimSpace(derefString(b.Seed))
 	if seed == "" {
-		seed = "sim-" + newID("seed")
+		seed = "sim-" + domain.NewID("seed")
 	}
 
 	inbound := domain.Protocol(b.InboundProtocol)
@@ -2208,7 +2207,7 @@ func (s *Server) UpsertModelPrice(ctx context.Context, request gen.UpsertModelPr
 	}
 
 	p := &domain.ModelPrice{
-		ID:               newID("mp"),
+		ID:               domain.NewID("mp"),
 		ModelPattern:     pattern,
 		Vendor:           string(b.Vendor),
 		InputPerMillion:  b.InputPerMillion,
@@ -2263,7 +2262,7 @@ func (s *Server) CreateClientKey(ctx context.Context, request gen.CreateClientKe
 
 	now := s.nowFn().UTC()
 	ck := &domain.ClientKey{
-		ID:              newID("ck"),
+		ID:              domain.NewID("ck"),
 		Name:            name,
 		TokenHash:       hashTokenSHA256(plaintext),
 		TokenPrefix:     tokenPrefix(plaintext),
@@ -3308,14 +3307,6 @@ func vendorFromProtocol(p domain.Protocol) string {
 	}
 }
 
-func newID(prefix string) string {
-	id, err := uuid.NewV7()
-	if err != nil {
-		id = uuid.New()
-	}
-	return prefix + "_" + strings.ReplaceAll(id.String(), "-", "")
-}
-
 func generateClientToken() (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
@@ -3334,20 +3325,6 @@ func tokenPrefix(plaintext string) string {
 		return plaintext
 	}
 	return plaintext[:14] + "..."
-}
-
-func maskSecret(plain string) string {
-	n := len(plain)
-	if n <= 8 {
-		if n <= 2 {
-			return "***"
-		}
-		return plain[:2] + "..."
-	}
-	if n <= 12 {
-		return plain[:4] + "..." + plain[n-3:]
-	}
-	return plain[:6] + "..." + plain[n-4:]
 }
 
 func apiErr(code, message string) gen.ErrorResponseJSONResponse {

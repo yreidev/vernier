@@ -2,7 +2,6 @@ package upstreamsync
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,7 +19,6 @@ import (
 	"github.com/yreidev/vernier/internal/domain"
 	"github.com/yreidev/vernier/internal/notify"
 
-	"github.com/google/uuid"
 	"github.com/imroc/req/v3"
 	"github.com/tidwall/gjson"
 )
@@ -916,7 +914,7 @@ func extractUpstreamErrMsg(body []byte) string {
 		for _, path := range []string{"error.message", "message", "msg", "detail", "error.code", "error"} {
 			v := p.Get(path)
 			if v.Exists() && v.Type == gjson.String && strings.TrimSpace(v.String()) != "" {
-				return truncateStr(strings.TrimSpace(v.String()), 160)
+				return domain.TruncateRunes(strings.TrimSpace(v.String()), 160)
 			}
 		}
 		return "上游返回异常 JSON 响应"
@@ -927,21 +925,13 @@ func extractUpstreamErrMsg(body []byte) string {
 			rest := trimmed[idx+len("<title>"):]
 			if end := strings.Index(strings.ToLower(rest), "</title>"); end > 0 {
 				if title := strings.TrimSpace(rest[:end]); title != "" {
-					return truncateStr(title, 120)
+					return domain.TruncateRunes(title, 120)
 				}
 			}
 		}
 		return "上游网关返回 HTML 错误页"
 	}
-	return truncateStr(strings.Join(strings.Fields(trimmed), " "), 160)
-}
-
-func truncateStr(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "…"
+	return domain.TruncateRunes(strings.Join(strings.Fields(trimmed), " "), 160)
 }
 
 func dedupAndSortStrings(in []string) []string {
@@ -961,27 +951,4 @@ func dedupAndSortStrings(in []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func maskSecretHint(plain string) string {
-	n := len(plain)
-	if n <= 8 {
-		if n <= 2 {
-			return "***"
-		}
-		return plain[:2] + "..."
-	}
-	if n <= 12 {
-		return plain[:4] + "..." + plain[n-3:]
-	}
-	return plain[:6] + "..." + plain[n-4:]
-}
-
-func newSyncEntityID(prefix string) string {
-	if id, err := uuid.NewV7(); err == nil {
-		return prefix + "_" + strings.ReplaceAll(id.String(), "-", "")
-	}
-	buf := make([]byte, 16)
-	_, _ = rand.Read(buf)
-	return prefix + "_" + hex.EncodeToString(buf)
 }

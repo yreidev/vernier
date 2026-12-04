@@ -182,7 +182,7 @@ func (sc *Scheduler) syncDueUpstream(ctx context.Context, u *domain.Upstream, no
 	syncCfg.LastSyncedAt = &now
 	if err != nil {
 		syncCfg.LastSyncStatus = "error"
-		syncCfg.LastSyncMessage = truncateStr(err.Error(), 200)
+		syncCfg.LastSyncMessage = domain.TruncateRunes(err.Error(), 200)
 		slog.Warn("upstreamsync auto probe ratios failed", "upstream_id", u.ID, "err", err)
 	} else {
 		syncCfg.LastSyncStatus = "ok"

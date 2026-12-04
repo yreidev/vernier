@@ -34,6 +34,7 @@ describe("NotificationSettingsDrawer", () => {
             sendKeySource: "env",
             uid: "99",
             baseUrl: "",
+            resolvedBaseUrl: "https://99.max.ft07.com",
             tags: ["vernier", "prod"],
             notifyOnLow: true,
             notifyOnEmpty: true,
@@ -62,6 +63,7 @@ describe("NotificationSettingsDrawer", () => {
             sendKeySource: "db",
             uid: "99",
             baseUrl: String(b?.baseUrl ?? ""),
+            resolvedBaseUrl: String(b?.baseUrl ?? "") || "https://99.max.ft07.com",
             tags: (b?.tags as string[]) ?? [],
             notifyOnLow: Boolean(b?.notifyOnLow),
             notifyOnEmpty: Boolean(b?.notifyOnEmpty),
@@ -110,7 +112,7 @@ describe("NotificationSettingsDrawer", () => {
     renderDrawer();
 
     expect(await screen.findByText(/环境变量 \(scx-99...cdef\)/)).toBeTruthy();
-    expect(screen.getByText(/已识别 UID 99/)).toBeTruthy();
+    expect(screen.getByText(/已识别 UID 99（默认通道 https:\/\/99\.max\.ft07\.com）/)).toBeTruthy();
     expect(screen.getByText(/未配置公网回调域名/)).toBeTruthy();
     expect(screen.getByText("push_prev_1")).toBeTruthy();
 

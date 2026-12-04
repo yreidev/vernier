@@ -909,7 +909,7 @@ func buildSCMaxActionHandler(
 			}
 			if flowBus != nil {
 				flowBus.RecordSystemEvent(domain.SystemEvent{
-					ID:        fmt.Sprintf("ev_scmax_%d", time.Now().UnixNano()),
+					ID:        domain.NewID("ev_scmax"),
 					Timestamp: time.Now().UTC(),
 					Level:     "warn",
 					Category:  "sync",

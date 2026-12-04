@@ -14,14 +14,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/yreidev/vernier/internal/domain"
 )
 
 const (
 	MaxTitleRunes      = 100
 	MaxShortRunes      = 200
-	MaxTagRunes        = 32
-	MaxTagsCount       = 10
+	MaxTagRunes        = domain.SCMaxTagMaxRunes
+	MaxTagsCount       = domain.SCMaxTagsMaxCount
 	MaxDespBytes       = 32768
 	defaultSendTimeout = 15 * time.Second
 	defaultRetryAfter  = 10 * time.Second
@@ -30,8 +31,6 @@ const (
 )
 
 var (
-	// Strictly enforces scx-<numeric uid>-<base62 key> per SCMax specification.
-	sendKeyRe    = regexp.MustCompile(`^scx-(\d+)-([A-Za-z0-9]{16,64})$`)
 	spaceRe      = regexp.MustCompile(`[\p{Cc}\s]+`)
 	stripMdRe    = regexp.MustCompile("[*_`~#>]+")
 	mdLinkTextRe = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
@@ -99,61 +98,9 @@ type Client struct {
 	retryDelays []time.Duration
 }
 
-// ParseSendKey validates a ServerChan Max SendKey (`scx-<uid>-<key>`) and returns
-// its numeric UID and canonical exclusive base URL (`https://<uid>.max.ft07.com`).
-func ParseSendKey(raw string) (uid string, defaultBase string, err error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", "", errors.New("serverchan_max: SendKey 不能为空")
-	}
-	m := sendKeyRe.FindStringSubmatch(trimmed)
-	if len(m) != 3 {
-		return "", "", errors.New("serverchan_max: SendKey 必须符合 scx-<数字UID>-<16~64位字符>（前缀 scx- 区分大小写）")
-	}
-	if strings.TrimLeft(m[1], "0") == "" {
-		return "", "", errors.New("serverchan_max: SendKey 中的 UID 必须为正整数")
-	}
-	return m[1], "https://" + m[1] + ".max.ft07.com", nil
-}
-
-// NormalizeTags cleans, deduplicates, truncates (<=32 runes), and caps tags at 10 items.
-func NormalizeTags(in []string) ([]string, error) {
-	if len(in) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{}, len(in))
-	out := make([]string, 0, len(in))
-	for _, item := range in {
-		tag := normalizeSingleTag(item)
-		if tag == "" {
-			continue
-		}
-		if _, exists := seen[tag]; exists {
-			continue
-		}
-		seen[tag] = struct{}{}
-		out = append(out, tag)
-	}
-	if len(out) > MaxTagsCount {
-		return nil, fmt.Errorf("serverchan_max: 最多配置 %d 个标签", MaxTagsCount)
-	}
-	return out, nil
-}
-
-func normalizeSingleTag(s string) string {
-	s = strings.TrimSpace(spaceRe.ReplaceAllString(s, " "))
-	if s == "" {
-		return ""
-	}
-	if runes := []rune(s); len(runes) > MaxTagRunes {
-		return string(runes[:MaxTagRunes])
-	}
-	return s
-}
-
 // NewClient constructs a ServerChan Max HTTP client from a SendKey and optional custom base URL.
 func NewClient(sendKey string, customEndpoint string, httpClient *http.Client) (*Client, error) {
-	_, defaultBase, err := ParseSendKey(sendKey)
+	_, defaultBase, err := domain.ParseServerChanSendKey(sendKey)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +146,7 @@ func (c *Client) Send(ctx context.Context, msg Message) (*SendResult, error) {
 	if c == nil {
 		return nil, errors.New("serverchan_max: client is nil")
 	}
-	tags, _ := NormalizeTags(dedupTags(msg.Tags))
+	tags, _ := domain.NormalizeNotificationTags(dedupTags(msg.Tags))
 	payload := sendPayload{
 		Title: normalizeTitle(msg.Title),
 		Short: normalizeShort(msg),
@@ -348,7 +295,7 @@ func normalizeTitle(raw string) string {
 	if t == "" {
 		return "Vernier 通知"
 	}
-	return truncateRunes(t, MaxTitleRunes)
+	return domain.TruncateRunes(t, MaxTitleRunes)
 }
 
 func normalizeShort(msg Message) string {
@@ -367,7 +314,7 @@ func normalizeShort(msg Message) string {
 	if raw == "" {
 		return ""
 	}
-	return truncateRunes(raw, MaxShortRunes)
+	return domain.TruncateRunes(raw, MaxShortRunes)
 }
 
 func buildDesp(msg Message) string {
@@ -377,18 +324,18 @@ func buildDesp(msg Message) string {
 		return ""
 	}
 	if footer == "" {
-		return truncateUTF8Bytes(body, MaxDespBytes)
+		return truncateDespUTF8Bytes(body, MaxDespBytes)
 	}
 	if body == "" {
-		return truncateUTF8Bytes(strings.TrimSpace(footer), MaxDespBytes)
+		return truncateDespUTF8Bytes(strings.TrimSpace(footer), MaxDespBytes)
 	}
 	if len(body)+len(footer) <= MaxDespBytes {
 		return body + footer
 	}
 	if len(footer) >= MaxDespBytes/2 {
-		return truncateUTF8Bytes(body+footer, MaxDespBytes)
+		return truncateDespUTF8Bytes(body+footer, MaxDespBytes)
 	}
-	return truncateUTF8Bytes(body, MaxDespBytes-len(footer)) + footer
+	return truncateDespUTF8Bytes(body, MaxDespBytes-len(footer)) + footer
 }
 
 func buildFooter(msg Message) string {
@@ -400,7 +347,7 @@ func buildFooter(msg Message) string {
 			if label == "" {
 				continue
 			}
-			if _, ok := IsPublicHTTPSURL(link.URL); !ok {
+			if _, ok := domain.IsPublicHTTPSURL(link.URL); !ok {
 				continue
 			}
 			parts = append(parts, fmt.Sprintf("[%s](%s)", label, strings.TrimSpace(link.URL)))
@@ -432,33 +379,14 @@ func dedupTags(in []string) []string {
 	return in[:MaxTagsCount]
 }
 
-func truncateRunes(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	if max <= 1 {
-		return string(runes[:max])
-	}
-	return string(runes[:max-1]) + "…"
-}
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
+func truncateDespUTF8Bytes(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
 	}
 	if maxBytes <= len(truncatedNote) {
-		cut := maxBytes
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		return s[:cut]
+		return domain.TruncateUTF8Bytes(s, maxBytes)
 	}
-	cut := maxBytes - len(truncatedNote)
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + truncatedNote
+	return domain.TruncateUTF8Bytes(s, maxBytes-len(truncatedNote)) + truncatedNote
 }
 
 func extractIDs(r rawSendResponse) (pushID, msgID string) {

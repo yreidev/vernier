@@ -17,7 +17,6 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 )
 
@@ -194,7 +193,7 @@ type ingressMeta struct {
 
 func (h *Handler) newMeta(r *http.Request, proto domain.Protocol, operation string) ingressMeta {
 	return ingressMeta{
-		reqID:       newRequestID(),
+		reqID:       domain.NewID("req"),
 		startedAt:   h.nowFn(),
 		proto:       proto,
 		operation:   operation,
@@ -227,7 +226,7 @@ func (h *Handler) rejectAndLog(
 		RequestedModel:  requestedModel,
 		StatusCode:      status,
 		ErrorClass:      errClass,
-		ErrorMessage:    truncateString(message, maxErrorMessageLen),
+		ErrorMessage:    domain.TruncateUTF8Bytes(message, maxErrorMessageLen),
 		TotalMs:         nonNegativeMs(h.nowFn().Sub(meta.startedAt)),
 	}
 	if clientKey != nil {
@@ -426,7 +425,7 @@ func (h *Handler) handleForward(w http.ResponseWriter, r *http.Request, proto do
 		UpstreamKeyID:    res.UpstreamKeyID,
 		StatusCode:       res.StatusCode,
 		ErrorClass:       res.ErrorClass,
-		ErrorMessage:     truncateString(res.ErrorMessage, maxErrorMessageLen),
+		ErrorMessage:     domain.TruncateUTF8Bytes(res.ErrorMessage, maxErrorMessageLen),
 		Attempts:         attempts,
 		Hedged:           res.Hedged,
 		HedgeWon:         res.HedgeWon,
@@ -1032,19 +1031,4 @@ func nonNegativeMs(d time.Duration) int64 {
 func hashSHA256Hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
-}
-
-func newRequestID() string {
-	id, err := uuid.NewV7()
-	if err != nil {
-		id = uuid.New()
-	}
-	return "req_" + strings.ReplaceAll(id.String(), "-", "")
-}
-
-func truncateString(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	return s[:maxBytes]
 }

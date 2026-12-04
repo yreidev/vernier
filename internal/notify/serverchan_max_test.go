@@ -16,30 +16,6 @@ import (
 	"github.com/yreidev/vernier/internal/domain"
 )
 
-func TestParseSendKeyAndTags(t *testing.T) {
-	uid, base, err := ParseSendKey("scx-42098-AbCdEf1234567890")
-	if err != nil {
-		t.Fatalf("ParseSendKey valid error: %v", err)
-	}
-	if uid != "42098" || base != "https://42098.max.ft07.com" {
-		t.Fatalf("unexpected ParseSendKey output: uid=%q base=%q", uid, base)
-	}
-
-	for _, bad := range []string{"", "SCX-42-AbCdEf1234567890", "sct-42-abc", "scx-000-AbCdEf1234567890", "scx-12-short"} {
-		if _, _, err := ParseSendKey(bad); err == nil {
-			t.Fatalf("expected ParseSendKey error for %q", bad)
-		}
-	}
-
-	tags, err := NormalizeTags([]string{"  Vernier ", "Vernier", strings.Repeat("字", 40)})
-	if err != nil {
-		t.Fatalf("NormalizeTags unexpected error: %v", err)
-	}
-	if len(tags) != 2 || len([]rune(tags[1])) != 32 {
-		t.Fatalf("unexpected normalized tags: %+v", tags)
-	}
-}
-
 func TestSCMaxClient_SendPayloadsErrorsAndRetries(t *testing.T) {
 	const testKey = "scx-9988-AbCdEfGhIjKlMnOpQrStUvWx"
 
@@ -176,6 +152,7 @@ func TestSCMaxClient_SendPayloadsErrorsAndRetries(t *testing.T) {
 }
 
 func TestActionMotionGuardsAndHMAC(t *testing.T) {
+	secret := []byte("session-secret-hmac")
 	for _, bad := range []string{
 		"http://vernier.example.com",
 		"https://localhost:8080",
@@ -187,13 +164,12 @@ func TestActionMotionGuardsAndHMAC(t *testing.T) {
 		"https://100.64.1.2",
 		"https://vernier",
 	} {
-		if _, ok := IsPublicHTTPSURL(bad); ok {
-			t.Fatalf("expected IsPublicHTTPSURL to reject %q", bad)
+		if _, ok := BuildActionButton(bad, secret, ActionButtonOptions{Label: "停用", Action: ActionDisableKey}); ok {
+			t.Fatalf("expected BuildActionButton to reject non-public %q", bad)
 		}
 	}
 
 	now := time.Unix(1700000000, 0).UTC()
-	secret := []byte("session-secret-hmac")
 	btn, ok := BuildActionButton("https://vernier.example.com", secret, ActionButtonOptions{
 		Label:       "停用密钥",
 		ConfirmText: "确认停用？",

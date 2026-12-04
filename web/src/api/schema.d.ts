@@ -1754,6 +1754,7 @@ export interface components {
             sendKeySource: components["schemas"]["ServerChanMaxSendKeySource"];
             uid: string;
             baseUrl: string;
+            resolvedBaseUrl: string;
             tags: string[];
             notifyOnLow: boolean;
             notifyOnEmpty: boolean;

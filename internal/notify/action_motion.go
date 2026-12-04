@@ -6,11 +6,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yreidev/vernier/internal/domain"
 )
 
 const (
@@ -33,44 +34,6 @@ var validActionIcons = map[string]struct{}{
 	"link":          {},
 }
 
-// IsPublicHTTPSURL validates that raw is an HTTPS URL pointing to a public host/IP
-// (blocking localhost, *.local, *.internal, private RFC1918/ULA, loopback, link-local).
-func IsPublicHTTPSURL(raw string) (*url.URL, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return nil, false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
-		return nil, false
-	}
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
-	if host == "" {
-		return nil, false
-	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return nil, false
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-			ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-			return nil, false
-		}
-		// Reject RFC 6598 CGNAT (100.64.0.0/10) as non-public.
-		cgnatPrefix := netip.MustParsePrefix("100.64.0.0/10")
-		if cgnatPrefix.Contains(ip) {
-			return nil, false
-		}
-		return u, true
-	}
-	// Require a dotted domain name for non-IP hosts (avoid single-label Docker service names).
-	if !strings.Contains(host, ".") {
-		return nil, false
-	}
-	return u, true
-}
-
 // ActionButtonOptions specifies parameters for constructing a signed sccall:// ActionMotion button.
 type ActionButtonOptions struct {
 	Label       string
@@ -85,7 +48,7 @@ type ActionButtonOptions struct {
 
 // BuildActionButton creates an SCMax-compliant sccall:// button pointing at `<consoleHost>/api/scmax/action`.
 func BuildActionButton(consoleURL string, hmacSecret []byte, opts ActionButtonOptions) (ActionButton, bool) {
-	u, ok := IsPublicHTTPSURL(consoleURL)
+	u, ok := domain.IsPublicHTTPSURL(consoleURL)
 	if !ok || len(hmacSecret) == 0 || strings.TrimSpace(opts.Label) == "" || strings.TrimSpace(opts.Action) == "" {
 		return ActionButton{}, false
 	}
@@ -110,9 +73,9 @@ func BuildActionButton(consoleURL string, hmacSecret []byte, opts ActionButtonOp
 	default:
 		style = "primary"
 	}
-	confirmTitle := truncateRunes(strings.TrimSpace(spaceRe.ReplaceAllString(opts.ConfirmText, " ")), maxActionTitleRunes)
+	confirmTitle := domain.TruncateRunes(strings.TrimSpace(spaceRe.ReplaceAllString(opts.ConfirmText, " ")), maxActionTitleRunes)
 	if confirmTitle == "" {
-		confirmTitle = truncateRunes(opts.Label, maxActionTitleRunes)
+		confirmTitle = domain.TruncateRunes(opts.Label, maxActionTitleRunes)
 	}
 
 	basePath := strings.TrimRight(u.Path, "/")

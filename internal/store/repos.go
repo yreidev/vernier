@@ -13,12 +13,10 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/uptrace/bun"
 
 	"github.com/yreidev/vernier/internal/domain"
-	"github.com/yreidev/vernier/internal/notify"
 )
 
 const (
@@ -398,7 +396,7 @@ func (s *Store) CreateRouteGroup(ctx context.Context, g *domain.RouteGroup) (*do
 	now := time.Now().UTC()
 	id := strings.TrimSpace(g.ID)
 	if id == "" {
-		id = NewID("grp")
+		id = domain.NewID("grp")
 	}
 	row := routeGroupRowFromDomain(*g, id, slug, name, true, now, now)
 
@@ -666,7 +664,7 @@ func (s *Store) CreateUpstream(ctx context.Context, u *domain.Upstream) (*domain
 	now := time.Now().UTC()
 	id := strings.TrimSpace(u.ID)
 	if id == "" {
-		id = NewID("up")
+		id = domain.NewID("up")
 	}
 	row, err := upstreamRowFromDomain(s.cipher, *u, id, name, baseURL, true, now, now)
 	if err != nil {
@@ -751,7 +749,7 @@ func (s *Store) UpdateUpstreamMgmtAuthAndSync(ctx context.Context, upstreamID st
 			if err != nil {
 				return err
 			}
-			hint := MaskSecret(trimmedToken)
+			hint := domain.MaskSecret(trimmedToken)
 			q = q.Set("mgmt_token_ciphertext = ?", ciphertext).
 				Set("mgmt_token_hint = ?", hint)
 			curType := strings.TrimSpace(row.UpstreamType)
@@ -902,12 +900,12 @@ func (s *Store) CreateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 	if err != nil {
 		return nil, err
 	}
-	hint := MaskSecret(secret)
+	hint := domain.MaskSecret(secret)
 
 	now := time.Now().UTC()
 	id := strings.TrimSpace(k.ID)
 	if id == "" {
-		id = NewID("uk")
+		id = domain.NewID("uk")
 	}
 	groupMult := k.GroupMultiplier
 	if groupMult <= 0 {
@@ -998,7 +996,7 @@ func (s *Store) UpdateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 			return nil, err
 		}
 		row.SecretCiphertext = ciphertext
-		row.SecretHint = MaskSecret(k.SecretPlain)
+		row.SecretHint = domain.MaskSecret(k.SecretPlain)
 	} else {
 		exclude = append(exclude, "secret_ciphertext", "secret_hint")
 	}
@@ -1193,7 +1191,7 @@ func (s *Store) UpsertModelPrice(ctx context.Context, p *domain.ModelPrice) (*do
 	now := time.Now().UTC()
 	id := strings.TrimSpace(p.ID)
 	if id == "" {
-		id = NewID("mp")
+		id = domain.NewID("mp")
 	}
 	row := modelPriceRow{
 		ID:               id,
@@ -1314,7 +1312,7 @@ func (s *Store) CreateClientKey(ctx context.Context, k *domain.ClientKey) (*doma
 	now := time.Now().UTC()
 	id := strings.TrimSpace(k.ID)
 	if id == "" {
-		id = NewID("ck")
+		id = domain.NewID("ck")
 	}
 	row := clientKeyRow{
 		ID:                   id,
@@ -1868,7 +1866,7 @@ func (s *Store) CreateErrorRule(ctx context.Context, r *domain.ErrorRule) (*doma
 	now := time.Now().UTC()
 	id := strings.TrimSpace(r.ID)
 	if id == "" {
-		id = NewID("er")
+		id = domain.NewID("er")
 	}
 	row := errorRuleRow{
 		ID:                 id,
@@ -2137,7 +2135,7 @@ func upstreamRowFromDomain(c *Cipher, u domain.Upstream, id, name, baseURL strin
 			if err != nil {
 				return upstreamRow{}, err
 			}
-			mgmtHint = MaskSecret(mgmtPlain)
+			mgmtHint = domain.MaskSecret(mgmtPlain)
 		}
 	}
 
@@ -2456,7 +2454,7 @@ func (r errorRuleRow) toDomain() domain.ErrorRule {
 func requestLogRowFromDomain(l domain.RequestLog) requestLogRow {
 	id := strings.TrimSpace(l.ID)
 	if id == "" {
-		id = NewID("req")
+		id = domain.NewID("req")
 	}
 	createdAt := l.CreatedAt
 	if createdAt.IsZero() {
@@ -2500,7 +2498,7 @@ func requestLogRowFromDomain(l domain.RequestLog) requestLogRow {
 		UpstreamKeyID:    l.UpstreamKeyID,
 		StatusCode:       l.StatusCode,
 		ErrorClass:       string(l.ErrorClass),
-		ErrorMessage:     truncateUTF8Bytes(l.ErrorMessage, maxErrorMessageBytes),
+		ErrorMessage:     domain.TruncateUTF8Bytes(l.ErrorMessage, maxErrorMessageBytes),
 		Attempts:         attempts,
 		Hedged:           l.Hedged,
 		HedgeWon:         l.HedgeWon,
@@ -2600,20 +2598,6 @@ func sortedPercentile(sorted []float64, p float64) float64 {
 	}
 	frac := pos - float64(lo)
 	return sorted[lo]*(1-frac) + sorted[hi]*frac
-}
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if len(s) <= maxBytes {
-		return s
-	}
-	if maxBytes <= 0 {
-		return ""
-	}
-	i := maxBytes
-	for i > 0 && !utf8.RuneStart(s[i]) {
-		i--
-	}
-	return s[:i]
 }
 
 func marshalJSONSlice(items []string) string {
@@ -3085,20 +3069,20 @@ func (s *Store) toServerChanMaxDomain(raw storedServerChanMaxSettings, updatedAt
 		out.HasSendKey = true
 		out.SendKeyHint = raw.SendKeyHint
 		if out.SendKeyHint == "" {
-			out.SendKeyHint = MaskSecret(plain)
+			out.SendKeyHint = domain.MaskSecret(plain)
 		}
 		out.SendKeySource = "db"
 	} else if fb := strings.TrimSpace(envFallbackSendKey); fb != "" {
 		out.SendKeyPlain = fb
 		out.HasSendKey = true
-		out.SendKeyHint = MaskSecret(fb)
+		out.SendKeyHint = domain.MaskSecret(fb)
 		out.SendKeySource = "env"
 	}
 
 	if out.Endpoint != "" {
 		out.ResolvedEndpoint = out.Endpoint
 	} else if out.SendKeyPlain != "" {
-		if _, base, err := notify.ParseSendKey(out.SendKeyPlain); err == nil {
+		if _, base, err := domain.ParseServerChanSendKey(out.SendKeyPlain); err == nil {
 			out.ResolvedEndpoint = base
 		}
 	}
@@ -3130,7 +3114,7 @@ func (s *Store) SaveServerChanMaxSettings(ctx context.Context, in *domain.Server
 		raw.SendKeyCiphertext = ""
 		raw.SendKeyHint = ""
 	} else if sk := strings.TrimSpace(in.SendKeyPlain); sk != "" {
-		if _, _, err := notify.ParseSendKey(sk); err != nil {
+		if _, _, err := domain.ParseServerChanSendKey(sk); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 		}
 		cipherText, err := s.cipher.Encrypt(sk)
@@ -3138,16 +3122,16 @@ func (s *Store) SaveServerChanMaxSettings(ctx context.Context, in *domain.Server
 			return nil, err
 		}
 		raw.SendKeyCiphertext = cipherText
-		raw.SendKeyHint = MaskSecret(sk)
+		raw.SendKeyHint = domain.MaskSecret(sk)
 	}
 
-	tags, err := notify.NormalizeTags(in.Tags)
+	tags, err := domain.NormalizeNotificationTags(in.Tags)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
 	consoleURL := strings.TrimRight(strings.TrimSpace(in.ConsoleURL), "/")
 	if consoleURL != "" {
-		if _, ok := notify.IsPublicHTTPSURL(consoleURL); !ok {
+		if _, ok := domain.IsPublicHTTPSURL(consoleURL); !ok {
 			return nil, fmt.Errorf("%w: 控制台外网地址必须使用公网 HTTPS（不允许 localhost 或私网 IP）", ErrInvalidArgument)
 		}
 	}

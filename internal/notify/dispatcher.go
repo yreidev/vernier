@@ -17,8 +17,6 @@ const (
 	maxDigestRows                = 25
 )
 
-var taipeiZone = time.FixedZone("UTC+8", 8*3600)
-
 // SettingsStore abstracts persistence of ServerChan Max settings and delivery telemetry.
 type SettingsStore interface {
 	GetServerChanMaxSettings(ctx context.Context, envFallbackSendKey string) (*domain.ServerChanMaxSettings, error)
@@ -144,7 +142,7 @@ func (d *Dispatcher) SendTest(ctx context.Context) (*SendResult, error) {
 	var b strings.Builder
 	b.WriteString("### Vernier 游标网关 · 测试推送成功\n\n")
 	b.WriteString("- 推送时间：`")
-	b.WriteString(now.In(taipeiZone).Format("2006-01-02 15:04:05"))
+	b.WriteString(now.In(domain.TaipeiLocation).Format("2006-01-02 15:04:05"))
 	b.WriteString(" (UTC+8)`\n")
 	b.WriteString("- 专属入口：`")
 	b.WriteString(client.baseURL)
@@ -157,7 +155,7 @@ func (d *Dispatcher) SendTest(ctx context.Context) (*SendResult, error) {
 
 	var links []LinkItem
 	var btns []ActionButton
-	if _, ok := IsPublicHTTPSURL(settings.ConsoleURL); ok {
+	if _, ok := domain.IsPublicHTTPSURL(settings.ConsoleURL); ok {
 		links = append(links, LinkItem{
 			Label: "打开上游渠道面板",
 			URL:   strings.TrimRight(settings.ConsoleURL, "/") + "/upstreams",
@@ -225,7 +223,7 @@ func (d *Dispatcher) NotifyBalanceEvents(ctx context.Context, events []BalanceAl
 			Category: "notify",
 			Source:   "serverchan_max",
 			Message:  "Server酱 Max 触发 429 冷却期，已暂缓本次余额通知",
-			Detail:   fmt.Sprintf("cooldown_until=%s", until.In(taipeiZone).Format(time.RFC3339)),
+			Detail:   fmt.Sprintf("cooldown_until=%s", until.In(domain.TaipeiLocation).Format(time.RFC3339)),
 		})
 		return
 	}
@@ -361,7 +359,7 @@ func (d *Dispatcher) buildBalanceDigestMessage(
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "巡检时间：`%s (UTC+8)`\n\n", now.In(taipeiZone).Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(&b, "巡检时间：`%s (UTC+8)`\n\n", now.In(domain.TaipeiLocation).Format("2006-01-02 15:04:05"))
 	b.WriteString("| 渠道 | 密钥 | 状态 | 余额 / 阈值 | 说明 |\n")
 	b.WriteString("| --- | --- | --- | --- | --- |\n")
 
@@ -390,7 +388,7 @@ func (d *Dispatcher) buildBalanceDigestMessage(
 			escapeTableCell(keyLabel),
 			statusTextCN(ev.CurrentStatus),
 			escapeTableCell(amtText),
-			escapeTableCell(truncateRunes(note, 80)),
+			escapeTableCell(domain.TruncateRunes(note, 80)),
 		)
 	}
 	if len(events) > maxDigestRows {
@@ -399,7 +397,7 @@ func (d *Dispatcher) buildBalanceDigestMessage(
 
 	var links []LinkItem
 	var btns []ActionButton
-	if _, ok := IsPublicHTTPSURL(settings.ConsoleURL); ok {
+	if _, ok := domain.IsPublicHTTPSURL(settings.ConsoleURL); ok {
 		links = append(links, LinkItem{
 			Label: "打开 Vernier 上游渠道",
 			URL:   strings.TrimRight(settings.ConsoleURL, "/") + "/upstreams",

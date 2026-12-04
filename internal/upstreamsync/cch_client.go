@@ -333,7 +333,7 @@ func (s *Service) probeCCHBalance(ctx context.Context, upstream *domain.Upstream
 				Status:    domain.BalanceStatusError,
 				Source:    "cch",
 				Scope:     "account",
-				Error:     truncateStr(err.Error(), 220),
+				Error:     domain.TruncateRunes(err.Error(), 220),
 				CheckedAt: &now,
 			}, true
 		}
@@ -553,8 +553,7 @@ func earliestExpiryNote(candidates ...string) string {
 			continue
 		}
 		if ts, err := parseFlexibleTime(raw); err == nil {
-			taipei := time.FixedZone("Asia/Taipei", 8*3600)
-			return ts.In(taipei).Format("2006-01-02 15:04")
+			return ts.In(domain.TaipeiLocation).Format("2006-01-02 15:04")
 		}
 		return raw
 	}

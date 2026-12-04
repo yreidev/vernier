@@ -102,7 +102,7 @@ func NewLogWriter(store *Store, opts LogWriterOptions) *LogWriter {
 // Returns false if the buffer is full or the writer has been closed.
 func (w *LogWriter) Enqueue(entry domain.RequestLog) bool {
 	if entry.ID == "" {
-		entry.ID = NewID("req")
+		entry.ID = domain.NewID("req")
 	}
 	if entry.CreatedAt.IsZero() {
 		entry.CreatedAt = time.Now().UTC()

@@ -203,7 +203,7 @@ func (m *memSyncStore) UpdateUpstreamMgmtAuthAndSync(
 	}
 	if mgmtTokenPlain != "" {
 		u.MgmtTokenPlain = mgmtTokenPlain
-		u.MgmtTokenHint = maskSecretHint(mgmtTokenPlain)
+		u.MgmtTokenHint = domain.MaskSecret(mgmtTokenPlain)
 		if u.UpstreamType == "" || u.UpstreamType == domain.UpstreamTypeAuto {
 			u.UpstreamType = domain.UpstreamTypeNewAPI
 		}

@@ -518,7 +518,7 @@ func (s *Service) emitBalanceEvent(level, msg, detail string) {
 		return
 	}
 	s.eventSink(domain.SystemEvent{
-		ID:        newSyncEntityID("ev"),
+		ID:        domain.NewID("ev"),
 		Timestamp: s.now(),
 		Level:     level,
 		Category:  "sync",
@@ -1038,7 +1038,7 @@ func (s *Service) probeNewAPIBalance(
 				Status:    domain.BalanceStatusError,
 				Source:    "new_api",
 				Scope:     "account",
-				Error:     truncateStr(uErr.Error(), 220),
+				Error:     domain.TruncateRunes(uErr.Error(), 220),
 				CheckedAt: &now,
 			}
 		}

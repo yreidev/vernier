@@ -159,7 +159,7 @@ func (s *Service) probeCustomBalance(ctx context.Context, upstream *domain.Upstr
 			Status:    domain.BalanceStatusError,
 			Source:    "custom",
 			Scope:     scope,
-			Error:     truncateStr(redactSecret(err.Error(), secret), 220),
+			Error:     domain.TruncateRunes(redactSecret(err.Error(), secret), 220),
 			CheckedAt: &now,
 		}
 	}
@@ -168,7 +168,7 @@ func (s *Service) probeCustomBalance(ctx context.Context, upstream *domain.Upstr
 			Status:    domain.BalanceStatusError,
 			Source:    "custom",
 			Scope:     scope,
-			Error:     truncateStr(fmt.Sprintf("HTTP %d: %s", code, redactSecret(extractUpstreamErrMsg(body), secret)), 220),
+			Error:     domain.TruncateRunes(fmt.Sprintf("HTTP %d: %s", code, redactSecret(extractUpstreamErrMsg(body), secret)), 220),
 			CheckedAt: &now,
 		}
 	}
@@ -303,7 +303,7 @@ func (s *Service) vendorErrSnap(source, scope, secret string, code int, body []b
 		Status:    domain.BalanceStatusError,
 		Source:    source,
 		Scope:     scope,
-		Error:     truncateStr(msg, 220),
+		Error:     domain.TruncateRunes(msg, 220),
 		CheckedAt: &now,
 	}
 }
@@ -924,6 +924,5 @@ func formatUnixDateNote(unixSec int64) string {
 	if unixSec <= 0 {
 		return ""
 	}
-	taipei := time.FixedZone("Asia/Taipei", 8*3600)
-	return time.Unix(unixSec, 0).In(taipei).Format("2006-01-02")
+	return time.Unix(unixSec, 0).In(domain.TaipeiLocation).Format("2006-01-02")
 }

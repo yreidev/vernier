@@ -214,11 +214,11 @@ func extractErrorMessage(body []byte) string {
 			"0.error.message",
 		} {
 			if r := root.Get(path); r.Exists() && r.Type != gjson.Null && strings.TrimSpace(r.String()) != "" {
-				return truncateRunes(strings.TrimSpace(r.String()), 160)
+				return domain.TruncateRunes(strings.TrimSpace(r.String()), 160)
 			}
 		}
 		if e := root.Get("error"); e.Exists() && e.Type == gjson.String && strings.TrimSpace(e.String()) != "" {
-			return truncateRunes(strings.TrimSpace(e.String()), 160)
+			return domain.TruncateRunes(strings.TrimSpace(e.String()), 160)
 		}
 		if st := strings.TrimSpace(root.Get("status").String()); st != "" {
 			if reason := strings.TrimSpace(root.Get("incomplete_details.reason").String()); reason != "" {
@@ -236,7 +236,7 @@ func extractErrorMessage(body []byte) string {
 			if end := strings.Index(strings.ToLower(rest), "</title>"); end > 0 {
 				title := strings.TrimSpace(rest[:end])
 				if title != "" {
-					return truncateRunes(title, 120)
+					return domain.TruncateRunes(title, 120)
 				}
 			}
 		}
@@ -245,15 +245,7 @@ func extractErrorMessage(body []byte) string {
 
 	// Collapse whitespace/newlines for plain-text error bodies.
 	compact := strings.Join(strings.Fields(trimmed), " ")
-	return truncateRunes(compact, 160)
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes]) + "…"
+	return domain.TruncateRunes(compact, 160)
 }
 
 func hasPaymentPhrase(lower string) bool {
