@@ -39,9 +39,9 @@
 
 基于 `github.com/tmaxmax/go-sse`（支持最大单帧 `10 MiB`，避免标准库 `bufio.Scanner` 64KB 截断大体积工具调用参数）。
 
-- **`INV-GATE-01`（响应头延迟提交）**：收到上游 `HTTP 200` 后，网关**不得立刻向客户端调用 `WriteHeader(200)`**，必须先进入 `ContentGate` 预提交缓冲区（上限 `PrebufferEvents = 8`、`MaxBufferBytes = 10 MiB`）。
+- **`INV-GATE-01`（响应头延迟提交）**：收到上游 `HTTP 200` 后，网关**不得立刻向客户端调用 `WriteHeader(200)`**，必须先进入 `ContentGate` 预提交缓冲区（非保活前置事件上限 `PrebufferEvents = 128`、`MaxBufferBytes = 10 MiB`；纯 `ping`/`keepalive`/`heartbeat` 帧计入字节上限但不消耗事件计数配额）。
 - **`INV-GATE-02`（有效内容判定规则）**：
-  - 流式 SSE：只有读到**实质有效增量帧**（Anthropic：`content_block_delta` 含非空 `text`/`thinking`/`partial_json` 或 `content_block_start` 含 `tool_use`；OpenAI Chat：`choices[].delta` 含非空 `content`/`reasoning_content`/`tool_calls`；OpenAI Responses：`response.output_text.delta` / `response.function_call_arguments.delta` / `response.reasoning_summary_text.delta` / 含输出项的 `response.completed`；Gemini：`candidates[].content.parts[]` 非空）时，判定 `VerdictValid` 并一次性冲刷缓冲头与事件给客户端。
+  - 流式 SSE：只有读到**实质有效增量帧**（Anthropic：`content_block_delta` 含非空 `text`/`thinking`/`partial_json` 或 `content_block_start` 含 `tool_use`；OpenAI Chat：`choices[].delta` 含非空 `content`/`reasoning_content`/`tool_calls`；OpenAI Responses：非空文本/拒绝/推理/工具输入 `delta`、工具动作类 `response.output_item.added`、含加密推理或内容的 `response.output_item.done`、或含输出项的 `response.completed` / `response.incomplete`；Gemini：`candidates[].content.parts[]` 非空）时，判定 `VerdictValid` 并一次性冲刷缓冲头与事件给客户端。
   - 非流式 JSON：校验响应体非空、为合法 JSON、不含顶层 `error` 对象且至少含有效候选/内容字段后提交。
 - **`INV-GATE-03`（假 200 无感故障转移）**：若在 `VerdictValid` 之前遇到以下任一情况，必须丢弃缓冲区、不向客户端写入任何字节，返回可重试错误供外层无缝切换下一候选 Key：
   1. 空流 EOF（上游发 200 后 0 字节或仅发心跳/`[DONE]` 关闭）；

@@ -19,9 +19,12 @@ import (
 )
 
 const (
-	// PrebufferEvents caps how many non-content SSE events ContentGate buffers before
-	// requiring a valid content frame (INV-GATE-01).
-	PrebufferEvents = 8
+	// PrebufferEvents caps how many non-keepalive, non-content SSE events ContentGate
+	// buffers before requiring a valid content frame (INV-GATE-01). Reasoning streams
+	// on OpenAI Responses routinely emit 8-20+ lifecycle/item envelope events before
+	// the first text delta, so 128 prevents false-positive truncation while still
+	// bounding runaway empty-frame loops alongside FirstContentTimeout and MaxBufferBytes.
+	PrebufferEvents = 128
 
 	// MaxBufferBytes caps both single SSE event size in go-sse and total prebuffer size (10 MiB).
 	MaxBufferBytes = 10 << 20
@@ -179,7 +182,8 @@ func (g *ContentGate) OpenStream(
 		defer timer.Stop()
 	}
 
-	prebuf := make([]sse.Event, 0, g.cfg.PrebufferEvents)
+	prebuf := make([]sse.Event, 0, min(g.cfg.PrebufferEvents, 16))
+	nonContentEvents := 0
 	bufBytes := 0
 
 	for {
@@ -275,7 +279,10 @@ func (g *ContentGate) OpenStream(
 				}
 			}
 
-			if len(prebuf) >= g.cfg.PrebufferEvents {
+			if !isKeepaliveSSEEvent(ev) {
+				nonContentEvents++
+			}
+			if nonContentEvents >= g.cfg.PrebufferEvents {
 				gs.Close()
 				return nil, &ClassifiedError{
 					Class:       domain.ErrClassFake200EmptyStream,
@@ -647,14 +654,37 @@ func IsValidStreamEvent(proto domain.Protocol, ev sse.Event) bool {
 		}
 		switch evType {
 		case "response.output_text.delta",
+			"response.refusal.delta",
 			"response.function_call_arguments.delta",
+			"response.custom_tool_call_input.delta",
+			"response.mcp_call_arguments.delta",
 			"response.reasoning_summary_text.delta",
-			"response.reasoning_text.delta":
+			"response.reasoning_text.delta",
+			"response.code_interpreter_call_code.delta",
+			"response.audio.delta",
+			"response.audio_transcript.delta":
 			return root.Get("delta").String() != ""
 		case "response.output_item.added":
-			itemType := root.Get("item.type").String()
-			return itemType == "function_call" || itemType == "custom_tool_call"
-		case "response.completed":
+			return isResponsesActionItemType(root.Get("item.type").String())
+		case "response.output_item.done":
+			item := root.Get("item")
+			if isResponsesActionItemType(item.Get("type").String()) {
+				return true
+			}
+			if item.Get("encrypted_content").String() != "" {
+				return true
+			}
+			if c := item.Get("content"); c.IsArray() && len(c.Array()) > 0 {
+				return true
+			}
+			if s := item.Get("summary"); s.IsArray() && len(s.Array()) > 0 {
+				return true
+			}
+			return false
+		case "response.completed", "response.incomplete":
+			if root.Get("response.output_text").String() != "" {
+				return true
+			}
 			out := root.Get("response.output")
 			return out.IsArray() && len(out.Array()) > 0
 		}
@@ -758,6 +788,43 @@ func IsValidNonStreamJSON(proto domain.Protocol, operation string, root gjson.Re
 	default:
 		return root.IsObject()
 	}
+}
+
+func isResponsesActionItemType(itemType string) bool {
+	switch itemType {
+	case "function_call",
+		"custom_tool_call",
+		"local_shell_call",
+		"shell_call",
+		"apply_patch_call",
+		"web_search_call",
+		"file_search_call",
+		"mcp_call",
+		"computer_call",
+		"code_interpreter_call",
+		"image_generation_call":
+		return true
+	default:
+		return false
+	}
+}
+
+func isKeepaliveSSEEvent(ev sse.Event) bool {
+	t := strings.ToLower(strings.TrimSpace(ev.Type))
+	if t == "ping" || t == "keepalive" || t == "heartbeat" {
+		return true
+	}
+	data := strings.TrimSpace(ev.Data)
+	if data == "" {
+		return t == ""
+	}
+	if gjson.Valid(data) {
+		jt := strings.ToLower(gjson.Get(data, "type").String())
+		if jt == "ping" || jt == "keepalive" || jt == "heartbeat" {
+			return true
+		}
+	}
+	return false
 }
 
 func detectEmbeddedStreamError(ev sse.Event) (string, bool) {
@@ -1007,7 +1074,9 @@ func (g *ContentGate) CollectResponsesStreamAsNonStream(
 					timerCh = nil
 				} else {
 					prebufBytes += len(ev.Type) + len(ev.Data)
-					prebufCount++
+					if !isKeepaliveSSEEvent(ev) {
+						prebufCount++
+					}
 					if prebufBytes > g.cfg.MaxBufferBytes {
 						return nil, &ClassifiedError{
 							Class:       domain.ErrClassFake200EmptyStream,

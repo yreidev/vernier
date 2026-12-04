@@ -2182,3 +2182,134 @@ func TestEngine_FailedExecutionBackfillsUpstreamTarget(t *testing.T) {
 		t.Fatalf("expected failed execution to backfill upstreamProtocol=openai_responses isPassthrough=false, got proto=%q passthrough=%v", res.UpstreamProtocol, res.IsPassthrough)
 	}
 }
+
+func TestContentGate_OpenAIResponsesLongReasoningEnvelopeAndKeepalives(t *testing.T) {
+	t.Run("long_reasoning_envelope_with_keepalives_streams_cleanly", func(t *testing.T) {
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			fl, _ := w.(http.Flusher)
+
+			// Emit > 20 lifecycle, keepalive, and reasoning envelope events before first text delta
+			// (reproduces production Codex gpt-6.1-sol false-positive buffer_overflow at 8 events).
+			frames := []string{
+				`event: response.created` + "\n" + `data: {"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}` + "\n\n",
+				`event: response.queued` + "\n" + `data: {"type":"response.queued","response":{"id":"resp_1","status":"queued"}}` + "\n\n",
+				`event: response.in_progress` + "\n" + `data: {"type":"response.in_progress","response":{"id":"resp_1","status":"in_progress"}}` + "\n\n",
+			}
+			for i := 0; i < 12; i++ {
+				frames = append(frames, `event: ping`+"\n"+`data: {"type":"ping"}`+"\n\n")
+			}
+			frames = append(frames,
+				`event: response.output_item.added`+"\n"+`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[]}}`+"\n\n",
+				`event: response.reasoning_summary_part.added`+"\n"+`data: {"type":"response.reasoning_summary_part.added","item_id":"rs_1","part":{"type":"summary_text","text":""}}`+"\n\n",
+				`event: response.reasoning_summary_part.done`+"\n"+`data: {"type":"response.reasoning_summary_part.done","item_id":"rs_1","part":{"type":"summary_text","text":""}}`+"\n\n",
+				`event: response.output_item.done`+"\n"+`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[]}}`+"\n\n",
+				`event: response.output_item.added`+"\n"+`data: {"type":"response.output_item.added","output_index":1,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`+"\n\n",
+				`event: response.content_part.added`+"\n"+`data: {"type":"response.content_part.added","item_id":"msg_1","part":{"type":"output_text","text":""}}`+"\n\n",
+				`event: response.output_text.delta`+"\n"+`data: {"type":"response.output_text.delta","item_id":"msg_1","delta":"Hello Codex"}`+"\n\n",
+				`event: response.completed`+"\n"+`data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[{"id":"msg_1","type":"message","content":[{"type":"output_text","text":"Hello Codex"}]}],"usage":{"input_tokens":50,"output_tokens":10}}}`+"\n\n",
+			)
+			for _, f := range frames {
+				_, _ = io.WriteString(w, f)
+				if fl != nil {
+					fl.Flush()
+				}
+			}
+		}))
+		defer up.Close()
+
+		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight()})
+		rec := newTrackingRecorder()
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
+			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 1, FirstContentTimeoutMs: 5000},
+			InboundProtocol: domain.ProtocolOpenAIResponses,
+			RequestedModel:  "gpt-6.1-sol",
+			Operation:       "responses",
+			Stream:          true,
+			RawBody:         []byte(`{"model":"gpt-6.1-sol","stream":true,"input":"hi"}`),
+			Candidates: []domain.Candidate{
+				makeCandidate("up-resp", "k-resp", up.URL, domain.ProtocolOpenAIResponses, "gpt-6.1-sol"),
+			},
+		})
+		if res.Err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 OK without fake_200_empty_stream, got status=%d class=%s err=%v", res.StatusCode, res.ErrorClass, res.Err)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `"type":"response.created"`) || !strings.Contains(body, `"delta":"Hello Codex"`) {
+			t.Fatalf("expected prebuffered lifecycle and delta events in relayed stream, got:\n%s", body)
+		}
+	})
+
+	t.Run("encrypted_reasoning_and_codex_tool_events_recognized", func(t *testing.T) {
+		cases := []struct {
+			name  string
+			ev    sse.Event
+			valid bool
+		}{
+			{
+				name:  "lifecycle_in_progress_not_yet_valid",
+				ev:    sse.Event{Type: "response.in_progress", Data: `{"type":"response.in_progress"}`},
+				valid: false,
+			},
+			{
+				name:  "empty_reasoning_added_not_yet_valid",
+				ev:    sse.Event{Type: "response.output_item.added", Data: `{"type":"response.output_item.added","item":{"type":"reasoning","summary":[]}}`},
+				valid: false,
+			},
+			{
+				name:  "encrypted_reasoning_done_is_valid",
+				ev:    sse.Event{Type: "response.output_item.done", Data: `{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"gAAAAAB..."}}`},
+				valid: true,
+			},
+			{
+				name:  "custom_tool_call_input_delta_is_valid",
+				ev:    sse.Event{Type: "response.custom_tool_call_input.delta", Data: `{"type":"response.custom_tool_call_input.delta","delta":"*** Begin Patch"}`},
+				valid: true,
+			},
+			{
+				name:  "shell_call_item_added_is_valid",
+				ev:    sse.Event{Type: "response.output_item.added", Data: `{"type":"response.output_item.added","item":{"type":"shell_call","id":"sh_1"}}`},
+				valid: true,
+			},
+			{
+				name:  "response_incomplete_with_output_is_valid",
+				ev:    sse.Event{Type: "response.incomplete", Data: `{"type":"response.incomplete","response":{"output":[{"type":"message"}]}}`},
+				valid: true,
+			},
+		}
+		for _, tc := range cases {
+			if got := IsValidStreamEvent(domain.ProtocolOpenAIResponses, tc.ev); got != tc.valid {
+				t.Errorf("%s: IsValidStreamEvent() = %v, want %v", tc.name, got, tc.valid)
+			}
+		}
+	})
+
+	t.Run("non_stream_synthesis_survives_many_keepalives_and_envelope_frames", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString("event: response.created\ndata: {\"type\":\"response.created\"}\n\n")
+		sb.WriteString("event: response.in_progress\ndata: {\"type\":\"response.in_progress\"}\n\n")
+		for i := 0; i < 15; i++ {
+			sb.WriteString("event: ping\ndata: {\"type\":\"ping\"}\n\n")
+		}
+		for i := 0; i < 10; i++ {
+			sb.WriteString("event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n")
+		}
+		sb.WriteString("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"object\":\"response\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}]}}\n\n")
+
+		gate := NewContentGate(GateConfig{})
+		hdr := http.Header{"Content-Type": []string{"text/event-stream"}}
+		gns, ce := gate.CollectResponsesStreamAsNonStream(
+			context.Background(),
+			domain.ProtocolOpenAIResponses,
+			io.NopCloser(strings.NewReader(sb.String())),
+			hdr,
+			"responses",
+			2*time.Second,
+			time.Now(),
+		)
+		if ce != nil || gns == nil {
+			t.Fatalf("expected clean non-stream synthesis across >25 frames, got err=%+v", ce)
+		}
+	})
+}
