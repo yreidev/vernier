@@ -1,4 +1,4 @@
-.PHONY: gen check-spec test-go test-web test-actions build-web build check
+.PHONY: gen check-spec vet-go test-go test-web test-actions build-web build check
 
 GOFLAGS ?= -p=4
 
@@ -30,6 +30,9 @@ check-spec:
 	diff -u "$$TMP_DIR/schema.d.ts" web/src/api/schema.d.ts; \
 	echo "Spec check passed: zero drift."
 
+vet-go:
+	GOFLAGS=$(GOFLAGS) go vet ./...
+
 test-go:
 	GOFLAGS=$(GOFLAGS) go test ./...
 
@@ -51,4 +54,4 @@ build: build-web
 	mkdir -p bin
 	GOFLAGS=$(GOFLAGS) go build -trimpath -buildvcs=false -ldflags "$(LDFLAGS)" -o bin/vernier ./cmd/vernier
 
-check: test-actions test-go test-web
+check: check-spec vet-go test-actions test-go test-web

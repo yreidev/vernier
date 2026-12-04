@@ -9,14 +9,14 @@
 - **核心技术栈**：React 19 + TypeScript + Vite 8（`css.transformer: "lightningcss"`, `chrome: 110 << 16`）+ Tailwind CSS v4 + `@heroui/react` & `@heroui/styles` (`^3.2.8`) + `react-aria-components` + `motion` + `@number-flow/react` + `@fontsource-variable/inter` + `@gravity-ui/icons` + `react-resizable-panels` + `@tanstack/react-router` / `react-query` / `react-table` + `recharts` + `openapi-fetch`。
 - **样式引入顺序（强约束）**：主 CSS 入口必须按 `@import "tailwindcss";` → `@import "@heroui/styles";` → `@import "@fontsource-variable/inter";` 顺序引入，设定 `--font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;` 与 `@theme inline static` 语义色变量；**不使用**旧版 `HeroUIProvider`。
 - **双主题切换**：在 `<html>` 同步切换 `class="light|dark"`、`data-theme="light|dark"` 与 `color-scheme`，持久化至 `localStorage`，并严格遵循 `prefers-reduced-motion`。
-- **外壳与动效体验**：
-  - 桌面端左侧可折叠导航栏（支持展开/收起宽度平滑 `motion` 过渡 + 移动端自动切换为 HeroUI `<Drawer>`）；
-  - 顶栏包含面包屑、全局状态指示、快速刷新、主题切换与 `⌘K` 快速跳转命令面板；
+- **外壳与全局抽屉（`web/src/components/shell/`）**：
+  - 桌面端左侧可折叠导航栏（支持展开/收起宽度平滑 `motion` 过渡 + 移动端自动切换为 HeroUI `<Drawer>`），底部挂载 `SidebarVersionButton` 与回退告警横幅 `AutoRollbackBanner`；
+  - 顶栏包含面包屑、全局状态指示、快速刷新、主题切换、系统事件流抽屉（`SystemEventsDrawer`）、Server酱 Max 告警设置抽屉（`NotificationSettingsDrawer`，动态展示后端基于 `domain.ParseServerChanSendKey` 计算并下发的 `resolvedBaseUrl`）、版本更新与自愈回退中心（`VersionUpdateCenter`）以及 `⌘K` 快速跳转命令面板（`CommandPalette`）；
   - 所有核心指标数字使用 `@number-flow/react` 实现平滑滚字更新，表格多选提供底部平滑滑入的浮动操作栏，所有数据表由 `@tanstack/react-table` 驱动并渲染在 HeroUI v3 `<Table>` 复合槽位内。
 
 ---
 
-## 2. 登录与六大功能视图规范
+## 2. 登录与七大功能视图规范
 
 ### 2.0 登录页 (`/login`)
 - 居中高质感 `<Card>`，输入管理员密码调用 `POST /api/admin/auth/login`（Cookie HttpOnly Session）；未登录访问任意管理路由自动跳转 `/login`，登出后清空 Query Cache。
@@ -32,34 +32,29 @@
   - TTFT P50/P95 与缓存命中率趋势图。
 - **底部实时上游 Key 健康矩阵**：展示每把 Key 的健康分（`<Meter>`）、四档状态标签（`healthy` 绿 / `warm` 琥珀 / `risky` 橙 / `banned` 红）、实时并发 `a/L` 与当前冷却倒计时，支持快捷跳转到上游池。
 
-### 2.2 `/upstreams` 上游供应商与凭证池
-- 左侧/顶部供应商筛选与新建 `<Drawer>`（配置协议 `anthropic|openai_chat|openai_responses|gemini`、BaseURL、代理 URL、附加头 JSON、成本倍率、默认优先级/权重、模型别名映射）。
-- 供应商行支持「**一键拉取 `/v1/models`**」同步可用模型列表，点击展开或切换至其下属 **Key 池 `<Table>`**：
-  - 列：名称与脱敏前缀、状态开关 `<Switch>`、健康分与档位 `<Chip>`、贝叶斯预估 TTFT $\mu \pm \sigma$、活跃并发 `a/L`、成本倍率、手动优先级/权重、冷却/`Key×Model` 局部封禁详情；
-  - 操作：新增/编辑 Key `<Drawer>`、**在线单 Key 拨测**（实时展示延迟与原始返回状态）、**一键重置冷却/离群状态**、删除确认 `<AlertDialog>`。
+### 2.2 `/topology` 实时路由拓扑视图（`TopologyPage`）
+- 由 `RoutingFlowCanvas` + `RouteGroup` 运行态拓扑流构成，支持按路由分组过滤实时流量与节点健康状态、点击分支高亮路由详情，并联动 `/api/admin/topology/stream` 实时更新。
 
-### 2.3 `/groups` 路由分组、双栏可视化策略卡片与选路模拟器
-- 路由分组列表（支持新建/编辑/删除，默认含 `default` 分组）。
-- **核心组件：双栏可视化「路由策略」选择器**：
-  - **左侧大框「自动 `默认`」**：顶部副标题「按选定的目标自动挑选密钥，不使用密钥的优先级和权重；请求失败后在剩下的密钥里继续挑」，内部三列并排可选子卡片（带清爽内联 SVG 矢量示意图 + 选中高亮边框与实心单选圆点）：
-    1. **价格优先 `推荐`**（`auto_cost`）：“基于动态价格预测能力，综合缓存率、成本倍率等因素提供动态路由决策。”
-    2. **成功率优先**（`auto_success`）：“优先使用失败最少的密钥。”
-    3. **首字速度优先**（`auto_speed`）：“优先使用响应最快的密钥，同时兼顾可靠性。”
-  - **右侧框「手动」**（`manual`）：“按密钥自己的优先级依次尝试；同一优先级内按权重比例随机挑选。”附优先级拖拽条示意图。
-  - **联动反馈**：处于「自动」时，下方绑定上游列表的优先级与权重列自动弱化并提示「当前自动策略下忽略静态优先级与权重」；切到「手动」时立即恢复可编辑高亮。
-- **执行高级参数行**：跨协议互转兜底 `<Switch>`、尾延迟对冲 `Hedge` `<Switch>` + `FirstContentTimeout` 数字步进、最大切换次数、离群最大驱逐比例（`%`）、前缀缓存亲和开关。
-- **交互式「选路模拟器（Route Simulator）」面板**：选择当前分组、输入目标模型名、入站协议、模拟输入 Token 数与可选会话前缀，点击「立即模拟」调用 `POST /api/admin/groups/{id}/simulate`，实时表格化呈现每个候选 Key 的准入过滤结果、有效成本倍率、经验贝叶斯 TTFT/失败率、Digamma 排队减速因子、Best-Prob 胜出概率 `<ProgressBar>` 与最终模拟排序！
+### 2.3 `/upstreams` 上游供应商与凭证池
+- 左侧/顶部协议分段筛选、路由分组下拉筛选、关键字检索、**全部检测余额**按钮、**错误治理规则**抽屉入口（`ErrorRulesDrawer`）与**添加渠道**抽屉（`UpstreamFormDrawer`，支持协议/站点类型选择、模型选择、`New-API` 同步配置、**余额检测与自动告警**及 Tier 3 自定义 HTTP JSONPath 适配器、请求参数/请求头覆写与屏蔽特性开关）。
+- 供应商卡片展示：渠道成本系数、默认 `P`/`W`、定时同步徽章、渠道级余额状态徽章 `BalanceBadge`、一键「**同步模型**」「**同步分组与倍率**（`NewApiGroupSyncDrawer`）」「**同步全部倍率**」「**添加密钥**」，下方展开可多选批量操作的 **Key 池 `<Table>`**（`UpstreamKeyColumns`）：
+  - 列：密钥名称/受管标识/拨测状态、启停开关 `<Switch>`、单密钥余额徽章 `BalanceBadge`（弹窗展示分窗口限额详情）、所属分组、健康分与局部隔离标签、延迟/失败率、并发/RPM/TPM、有效倍率 `upstreams.cost_multiplier × group_multiplier` / 权重、单行操作（同步倍率、在线拨测、重置冷却、编辑、删除）。
 
-### 2.4 `/keys` 下游接入密钥
-- `<Table>` 展示所有下游接入 Key（名称、`sk-vrn-...` 前缀、状态 `<Switch>`、允许分组标签、模型白名单、并发上限、累计请求与缓存命中 Token、最近使用时间）。
+### 2.4 `/groups` 路由分组、双栏可视化策略卡片与选路模拟器
+- 采用面向 50–100+ 分组的 Master-Detail 布局：桌面端左侧可搜索/按策略过滤的分组目录（支持 `/groups?group=<slug>` 直达），窄屏自动切换可搜索选择器；支持通过 `GroupCreateDrawer` 新建分组与 `ModelPricesDrawer` 维护模型价格表。
+- **核心组件：双栏可视化「路由策略」选择器（`RoutingStrategyPicker`）**：
+  - **左侧大框「自动 `默认`」**（`auto_cost` 价格优先 · `auto_success` 成功率优先 · `auto_speed` 首字速度优先）；
+  - **右侧框「手动」**（`manual`，按优先级与权重比例抽样），与下方 `GroupBindingsSection` 优先级/权重字段实时联动弱化/启用提示，并列出「单密钥直接绑定」汇总卡片；
+- **执行高级参数与多级容灾编辑（`GroupFallbackSection`）**：跨协议转换、会话粘性、慢请求并发对冲与首字超时、最大切换次数、离群隔离上限、满载排队策略（`block`/`reject`/`drop_oldest`）与粘性等待、跨分组溢出链、跨模型降级链与上下文超限大窗口映射。
+- **交互式「选路模拟器（Route Simulator）」面板**：调用 `POST /api/admin/groups/{id}/simulate` 实时展示候选 Key 准入过滤、有效进货成本、经验贝叶斯均值/方差、排队减速因子与 Best-Prob 胜出概率排序。
+
+### 2.5 `/keys` 下游接入密钥
+- `<Table>` 展示所有下游接入 Key（名称、`sk-vrn-...` 前缀、状态 `<Switch>`、允许分组标签、模型白名单、并发/RPM/TPM 上限、累计请求与缓存命中 Token、最近使用时间）。
 - 新建密钥后通过 `<Modal>` **仅展示一次明文密钥**（带 `<InputGroup>` 一键复制按钮与复制成功提示），支持编辑权限与吊销。
 
-### 2.5 `/sessions` 活跃会话与缓存亲和
-- `<Table>` 实时展示内存 `otter/v2` 中活跃的 `XXH3-128` 前缀指纹会话与 OpenAI `Responses` 绑定：指纹摘要、厂商、模型、当前绑定上游 Key、空闲秒数、Hyperion 预估缓存留存率 $q(\Delta t)$ `<ProgressBar>`、命中次数，支持单条解绑或清空某 Key 下全部亲和。
+### 2.6 `/sessions` 活跃会话与缓存亲和
+- `<Table>` 实时展示内存 `otter/v2` 或 Redis 中活跃的 `XXH3-128` 前缀指纹会话与 OpenAI `Responses` 绑定：指纹摘要、厂商、模型、当前绑定上游 Key、空闲秒数、Hyperion 预估缓存留存率 $q(\Delta t)$ `<ProgressBar>`、命中次数，支持单条解绑或清空某 Key 下全部亲和。
 
-### 2.6 `/logs` 请求日志与 `ScoreTrace` 显微镜
-- 支持按状态（全部/成功/失败/触发对冲/命中缓存）、协议、模型、路由策略与关键字检索的分页 `<Table>`。
-- 点击任意一行右侧滑出宽 `<Drawer>`：
-  - 顶部摘要区（请求 ID、入站→上游协议、直通/转换标识、TTFT、总耗时、Token 构成含缓存读写、参考成本）；
-  - **Attempt Trail 时间线**：逐次展示每次上游尝试（候选 Key、状态码、耗时、`ContentGate` 拦截原因、是否对冲分支及胜负）；
-  - **`ScoreTrace` 决策分解表**：还原发起该请求瞬间所有候选 Key 的健康分、并发 `a/L`、预估成本、经验贝叶斯均值/方差、胜出概率与最终排序依据。
+### 2.7 `/logs` 请求日志与 `ScoreTrace` 显微镜
+- 支持按状态（全部/成功/失败/触发对冲/命中缓存）、协议、模型、路由策略与关键字检索的分页 `<Table>`；表格明确展示**上游渠道**与**策略 / 分组**副标签（即使请求最终失败亦展示归因上游）。
+- 点击任意一行右侧滑出宽 `<Drawer>`：顶部摘要区、**Attempt Trail 时间线**（含状态码、耗时、`ContentGate` 拦截原因、对冲胜负与脱敏 `AttemptForensics`）、**`ScoreTrace` 决策分解表**。

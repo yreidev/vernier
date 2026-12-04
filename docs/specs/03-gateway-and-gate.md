@@ -1,6 +1,6 @@
 # Spec 03：数据面协议入口、预提交流门控与容错执行规范
 
-> 单一事实源（SSoT）：约束 `internal/ingress`、`internal/protocol` 与 `internal/executor` 的全部数据面转发与容错不变量。
+> 单一事实源（SSoT）：约束 `internal/ingress`、`internal/protocol` 与 `internal/executor` 的全部数据面转发、规范执行契约与容错不变量。
 
 ---
 
@@ -13,9 +13,15 @@
 | `POST /v1/chat/completions` | `openai_chat` | `Authorization: Bearer` | OpenAI Chat Completions 入口 |
 | `POST /v1/responses` | `openai_responses` | `Authorization: Bearer` | OpenAI Responses 入口（支持 `previous_response_id` 强状态绑定） |
 | `POST /v1beta/models/{modelAction:.*}` | `gemini` | `x-goog-api-key` 或 `?key=` 或 `Bearer` | 解析 `{model}:generateContent` / `{model}:streamGenerateContent` |
+| `POST /v1/embeddings` | `openai_chat` | `Authorization: Bearer` | OpenAI 文本向量入口（`RawExecRequest` 透明直通转发） |
+| `POST /v1/rerank` | `openai_chat` | `Authorization: Bearer` | 重排接口（透明直通转发） |
+| `POST /v1/images/generations` / `edits` | `openai_chat` | `Authorization: Bearer` | 图像生成与编辑（JSON / Multipart 透明直通转发） |
+| `POST /v1/audio/speech` / `transcriptions` / `translations` | `openai_chat` | `Authorization: Bearer` | 语音合成、转写与翻译（Multipart / 二进制流式转发） |
+| `GET /v1/realtime` | `openai_responses` | `Authorization: Bearer` / `Sec-WebSocket-Protocol` | OpenAI Realtime 全双工 WebSocket 代理 |
 | `GET /v1/models` | `meta` | `Bearer` 或 `x-api-key` | 返回当前下游 Key 允许访问分组聚合的去重模型目录 |
 
-- **分组选择规则**：支持请求头 `X-Vernier-Group: <slug>`（若为空则取 `client_key.default_group_id`，否则回退系统 `default` 分组）；必须校验该分组属于 `client_key.allowed_group_ids`（为空时不限）且请求模型匹配 `client_key.model_allowlist`（`doublestar`）。
+- **规范执行契约（`internal/domain.ExecutionEngine`）**：`internal/ingress` 直接持有 `domain.ExecutionEngine` 接口并传递规范类型 `domain.ExecRequest` / `domain.RawExecRequest` / `domain.ExecResult` 与 `*executor.Engine` 交互，消除中间胶水适配层，统一由 `ExecResult.ToRequestLog` + `domain.EstimateCostUSD` 生成请求日志与计费估算。
+- **分组选择规则**：支持请求头 `X-Vernier-Group: <slug>`（若为空则取 `client_key.default_group_id`，否则回退系统 `default` 分组）；必须校验该分组属于 `client_key.allowed_group_ids`（为空时不限）、模型匹配 `client_key.model_allowlist`（`doublestar`）及下游 RPM/TPM/并发配额。
 
 ---
 
@@ -25,6 +31,7 @@
 - **`INV-PROTO-02`（跨协议互转委托）**：仅当分组 `allow_cross_protocol == true` 且目标上游协议与入站协议不同时，调用 `github.com/router-for-me/CLIProxyAPI/v8/sdk/translator/builtin`（`builtin.Pipeline()`）：
   - 映射关系：`openai_chat → FormatOpenAI`、`openai_responses → FormatOpenAIResponse`、`anthropic → FormatClaude`、`gemini → FormatGemini`；
   - 请求走 `TranslateRequest`，流式响应逐块走 `TranslateStream`，非流式走 `TranslateNonStream`。
+- **`INV-PROTO-03`（仅流式 Codex / Responses 上游非流式合成）**：当入站/转换后的非流式生成请求路由至 `openai_responses` 上游且上游返回 `stream: true` SSE 流（部分 Codex/Responses 上游仅支持流式响应）时，执行器强制设置 `stream: true` 发起上游调用，经 `ContentGate.CollectResponsesStreamAsNonStream` 在门控内从 `response.completed` / `response.incomplete` 事件聚合还原标准 Responses JSON 后再提交返回给下游（流提前中断未见终态事件时返回可重试门控错误）。
 
 ---
 
@@ -45,9 +52,10 @@
 
 ---
 
-## 4. `failsafe-go` 对冲竞速、重试与防风暴预算（`internal/executor/engine.go`）
+## 4. `failsafe-go` 对冲竞速、自定义规则治理与防风暴预算（`internal/executor/engine.go`）
 
-- **7 级语义错误分类（`classifier.go`）**：
+- **7 级语义错误分类（`classifier.go`）与自定义规则覆写（`error_rules.go`）**：
+  - 首先按 `Priority DESC` 评估已启用的 `ErrorRule`（支持按 `scope_protocol`、`scope_upstream_id`、`status_codes`、大小写不敏感子串或缓存 `/regex/` 匹配响应与错误消息），命中使用其指定 `action`、`override_status_code` 与 `cooldown_seconds`；未命中时回落至内置 7 级分类：
   1. `client_invalid`（HTTP 400/422 且非能力/模型不匹配、安全策略阻断）：**不重试、不扣健康分、原样透传**；
   2. `auth_error`（HTTP 401/403）：**可切 Key**，触发 `unauthorized` 冷却（6h→24h）；
   3. `payment_error`（HTTP 402 或余额耗尽文案）：**可切 Key**，触发 `payment` 冷却（30m）；
@@ -60,4 +68,4 @@
   - 主分支超时未通过 `ContentGate` 时自动拉起下一去重候选并发执行；
   - 首个通过 `ContentGate` 拿到响应流控句柄的分支原子胜出并写入客户端，`failsafe-go` 立即取消败方 `context` 并安全关闭其上游连接；
   - 日志记录 `hedged = true` 与 `hedge_won = (winnerAttempt > 1)`。
-- **`INV-EXEC-03`（零泄露在途租约）**：无论请求正常结束、对冲败方取消、还是下游客户端主动断连，均通过 `defer` 精确释放下游 Key 并发槽位与上游 Key 活跃在途计数 `inflight`。
+- **`INV-EXEC-03`（零泄露在途租约与失败归因）**：无论请求正常结束、对冲败方取消、还是下游客户端主动断连，均通过 `defer` 精确释放下游 Key 并发槽位与上游 Key 活跃在途计数 `inflight`；若所有候选失败，仍保留末次/有效尝试的 `UpstreamID` 与 `UpstreamKeyID` 以及脱敏 `AttemptForensics`（请求头/URL 凭证自动打码、`raw_err_body` 截断 16 KB）供日志溯源。

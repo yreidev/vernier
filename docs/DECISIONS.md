@@ -41,3 +41,11 @@
   - **成本倍率收敛为唯一正交双因子乘法公式**：`EffectiveCostMultiplier = Upstream.CostMultiplier × UpstreamKey.GroupMultiplier`。其中 `Upstream.CostMultiplier`（渠道成本系数，默认 `1.0`）代表站点级充值折扣或汇率系数（如 5 折充值 `0.5`），`UpstreamKey.GroupMultiplier`（上游分组倍率，默认 `1.0`）代表单把密钥在上游站点所选计费分组的标价倍率；执行「同步倍率」或「New-API 分组同步」仅更新 `GroupMultiplier`，完整保留渠道成本系数。
   - **端到端移除路由分组与绑定级倍率字段**：鉴于 [ADR-003](#adr-003业务边界裁剪聚焦转发与调度) 明确 `Vernier` 不做下游售卖计费，路由分组仅承担选路池职责，彻底移除 `route_groups.group_cost_multiplier`、`group_upstreams.cost_multiplier_override` 与 `group_keys.cost_multiplier_override`，避免与“上游分组倍率”产生概念混淆。
   - **面向 50–100+ 路由分组的控制台可扩展导航**：将 `GroupsPage` 从单行横向 Tabs 重构为左侧可搜索/按策略过滤的分组目录 + 右侧详情双栏 Master-Detail 架构（窄屏降级为可搜索下拉选择器），同步将 `TopologyPage` 分组筛选及全站多处平铺分组多选升级为可搜索有限高组件，并支持 `⌘K` 命令面板直达任意路由分组（`/groups?group=<slug>`）。
+
+## ADR-010：全栈架构降熵、领域契约归一与可执行防回归约束
+> 记录时间：`2026-12-04 12:08 UTC+8`
+- **结论**：
+  - **领域单一事实源（SSoT）收口**：将分散在多处的身份 ID 生成、密钥脱敏、UTF-8 截断、Taipei 时区、Client Token 生成/SHA-256 哈希、Server酱 Max 校验与已解析入口地址 `resolvedBaseUrl`、厂商归属映射与参考成本估算公式 `domain.EstimateCostUSD`（统一计入缓存读写折扣与双因子倍率），以及跨协议错误输出 `protocol.WriteError` / `protocol.GeminiStatusFromHTTP`、数据面规范执行契约 `domain.ExecutionEngine`（`ExecRequest`/`RawExecRequest`/`ExecResult`）统一收敛至 `internal/domain` 与 `internal/protocol`。
+  - **消除反向耦合与无价值胶水层**：彻底解除 `internal/store -> internal/notify` 反向依赖（使 `internal/store` 仅依赖 `config` 与 `domain`）；删除 `cmd/vernier/adapters.go` 中冗余的 `ingressExecutorAdapter`，令 `ingress` 直接依赖规范接口；在 `executor` 内抽出共享辅助（`flow_common.go`、`probe_sync.go`），在 `store` 与 `admin` 内按业务域拆分为高内聚模块并删除旧单体巨型文件。
+  - **前端模块化与测试环境收敛**：通过 `web/vite.config.ts` 与 `web/src/__tests__/setup.ts` 集中提供 `jsdom` 与 `CSS.escape` polyfill（移除测试文件顶行环境指令与内联垫片）；将 `UpstreamsPage`、`GroupsPage` 与 `VersionUpdateCenter` 拆分至各自 `upstreams/`、`groups/`、`version-update/` 领域子组件。
+  - **机器可执行防回归门禁（`arch_test.go` + `Makefile check`）**：通过根包 `arch_test.go` 在每次 `go test ./...` 中自动校验：`internal/` 无环且严守分层依赖边界（Layer 0 零内部依赖、`store` 仅依赖 `config`/`domain`、叶包仅依赖 `domain`、`admin` 不直连 `store`/`executor`/`ingress`/`scheduler`、`internal/*` 不依赖 `cmd/*`）、手写非测试源码文件规模上限（Go `<= 2000` 行，Web `<= 1500` 行）、`gofmt` 洁净度、前端测试集中配置卫生，以及 `release.DefaultVersion == web/package.json version == docs/CHANGELOG.md` 顶版号一致性；并在 `Makefile check` 中纳入 `check-spec` 与 `vet-go`。
