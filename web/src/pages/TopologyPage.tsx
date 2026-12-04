@@ -213,10 +213,10 @@ export function TopologyPage() {
               onChange={setOnlyActive}
               aria-label="仅看活跃流转"
             >
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
               <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
                 <Label className="cursor-pointer text-xs font-medium text-foreground whitespace-nowrap">
                   仅看活跃流转 ({activeGroupCount})
                 </Label>

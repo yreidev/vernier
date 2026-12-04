@@ -386,9 +386,11 @@ export function ClientKeysPage() {
                 })
               }
             >
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
             </Switch>
           );
         },
@@ -730,13 +732,13 @@ export function ClientKeysPage() {
                 isSelected={form.enabled}
                 onChange={(enabled) => setForm((p) => ({ ...p, enabled }))}
               >
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
                 <Switch.Content>
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
                   <Label>启用该接入密钥</Label>
-                  <Description>停用后使用该密钥的请求将立即返回鉴权拒绝</Description>
                 </Switch.Content>
+                <Description>停用后使用该密钥的请求将立即返回鉴权拒绝</Description>
               </Switch>
             </Drawer.Body>
             <Drawer.Footer className="flex-col items-stretch gap-2.5">

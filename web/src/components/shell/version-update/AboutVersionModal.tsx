@@ -2,6 +2,7 @@ import {
   Alert,
   Button,
   Chip,
+  Description,
   Label,
   ListBox,
   Modal,
@@ -210,15 +211,15 @@ export function AboutVersionModal({
                       onUpdatePreferences({ updateCheckEnabled: checked })
                     }
                   >
-                    <Switch.Control>
-                      <Switch.Thumb />
-                    </Switch.Control>
                     <Switch.Content>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
                       <Label className="text-xs font-medium">自动检查更新</Label>
-                      <span className="text-[11px] text-muted">
-                        定期在后台检测新版本并在控制台提醒
-                      </span>
                     </Switch.Content>
+                    <Description className="text-[11px]">
+                      定期在后台检测新版本并在控制台提醒
+                    </Description>
                   </Switch>
 
                   <Separator />
@@ -361,15 +362,17 @@ export function AboutVersionModal({
                           isSelected={restoreDatabase}
                           onChange={onRestoreDatabaseChange}
                         >
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
                           <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
                             <Label className="flex items-center gap-1.5 text-xs font-medium">
                               <Database className="size-3.5 text-muted" />
                               <span>同时恢复升级前的 SQLite 数据快照</span>
                             </Label>
-                            <span className="mt-0.5 block font-mono text-[11px] text-foreground/80">
+                          </Switch.Content>
+                          <Description className="flex flex-col gap-1">
+                            <span className="font-mono text-[11px] text-foreground/80">
                               {selectedRollbackTarget.backupFileName || "sqlite-backup.db"}
                               {typeof selectedRollbackTarget.backupSizeBytes === "number"
                                 ? ` · ${formatBytes(selectedRollbackTarget.backupSizeBytes)}`
@@ -378,10 +381,10 @@ export function AboutVersionModal({
                                 ? ` · ${formatDateTime(selectedRollbackTarget.backupCreatedAt)}`
                                 : ""}
                             </span>
-                            <span className="mt-1 block text-[11px] leading-relaxed text-muted">
+                            <span className="text-[11px] leading-relaxed text-muted">
                               默认仅回退程序以保留期间数据，若跨库结构迁移异常可勾选连库回退。
                             </span>
-                          </Switch.Content>
+                          </Description>
                         </Switch>
                       </div>
                     )}

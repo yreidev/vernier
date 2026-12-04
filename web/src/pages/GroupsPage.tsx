@@ -715,10 +715,10 @@ export function GroupsPage({
                           isSelected={editor.enabled}
                           onChange={(enabled) => updateEditor((p) => ({ ...p, enabled }))}
                         >
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
                           <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
                             <Label>启用分组</Label>
                           </Switch.Content>
                         </Switch>
@@ -785,15 +785,15 @@ export function GroupsPage({
                             updateEditor((p) => ({ ...p, allowCrossProtocol }))
                           }
                         >
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
                           <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
                             <Label>允许跨协议转换兜底</Label>
-                            <Description>
-                              同协议渠道不可用时，自动转换为其他协议格式转发
-                            </Description>
                           </Switch.Content>
+                          <Description>
+                            同协议渠道不可用时，自动转换为其他协议格式转发
+                          </Description>
                         </Switch>
 
                         <Switch
@@ -802,15 +802,15 @@ export function GroupsPage({
                             updateEditor((p) => ({ ...p, stickyEnabled }))
                           }
                         >
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
                           <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
                             <Label>启用会话缓存粘性</Label>
-                            <Description>
-                              优先复用同一对话上次命中的密钥，提升上下文缓存命中率
-                            </Description>
                           </Switch.Content>
+                          <Description>
+                            优先复用同一对话上次命中的密钥，提升上下文缓存命中率
+                          </Description>
                         </Switch>
                       </div>
 
@@ -821,15 +821,15 @@ export function GroupsPage({
                             updateEditor((p) => ({ ...p, hedgeEnabled }))
                           }
                         >
-                          <Switch.Control>
-                            <Switch.Thumb />
-                          </Switch.Control>
                           <Switch.Content>
+                            <Switch.Control>
+                              <Switch.Thumb />
+                            </Switch.Control>
                             <Label>开启慢请求并发对冲</Label>
-                            <Description>
-                              首字超时未返回时并发请求备选密钥，取最快响应返回
-                            </Description>
                           </Switch.Content>
+                          <Description>
+                            首字超时未返回时并发请求备选密钥，取最快响应返回
+                          </Description>
                         </Switch>
 
                         <NumberField

@@ -319,10 +319,10 @@ export function NewApiGroupSyncDrawer({
                   isSelected={saveCredentials}
                   onChange={setSaveCredentials}
                 >
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
                   <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
                     <Label className="text-xs">加密保存凭证以便后续一键同步</Label>
                   </Switch.Content>
                 </Switch>
@@ -541,15 +541,15 @@ export function NewApiGroupSyncDrawer({
                       isSelected={adoptExistingTokens}
                       onChange={setAdoptExistingTokens}
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">认领上游已有同名分组令牌</Label>
-                        <Description className="text-xs">
-                          避免在上游重复创建同分组冗余令牌
-                        </Description>
                       </Switch.Content>
+                      <Description className="text-xs">
+                        避免在上游重复创建同分组冗余令牌
+                      </Description>
                     </Switch>
 
                     <Switch
@@ -557,15 +557,15 @@ export function NewApiGroupSyncDrawer({
                       isSelected={autoSyncEnabled}
                       onChange={setAutoSyncEnabled}
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">开启后台定时同步</Label>
-                        <Description className="text-xs">
-                          按设定周期自动刷新分组倍率与可用模型
-                        </Description>
                       </Switch.Content>
+                      <Description className="text-xs">
+                        按设定周期自动刷新分组倍率与可用模型
+                      </Description>
                     </Switch>
                   </div>
 

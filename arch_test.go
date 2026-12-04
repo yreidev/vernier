@@ -398,3 +398,57 @@ func TestVersionParity(t *testing.T) {
 		t.Errorf("version mismatch: docs/CHANGELOG.md top heading=%q, release.DefaultVersion=%q", match[1], expected)
 	}
 }
+
+// TestHeroUISwitchAnatomy guards against HeroUI v3.1 Switch slot regressions where
+// <Switch.Control> sits outside <Switch.Content> or <Description> sits inside <Switch.Content>.
+func TestHeroUISwitchAnatomy(t *testing.T) {
+	root := repoRootDir(t)
+	webSrc := filepath.Join(root, "web", "src")
+	switchBlockRe := regexp.MustCompile(`(?s)<Switch(?:\s|>)[\s\S]*?</Switch>`)
+
+	err := filepath.WalkDir(webSrc, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if d.Name() == "__tests__" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".tsx") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		relSlash := filepath.ToSlash(rel)
+
+		blocks := switchBlockRe.FindAllStringIndex(string(data), -1)
+		for _, span := range blocks {
+			block := string(data[span[0]:span[1]])
+			line := 1 + bytes.Count(data[:span[0]], []byte("\n"))
+
+			openContentIdx := strings.Index(block, "<Switch.Content")
+			closeContentIdx := strings.Index(block, "</Switch.Content>")
+			ctrlIdx := strings.Index(block, "<Switch.Control")
+
+			if openContentIdx < 0 || closeContentIdx < 0 {
+				t.Errorf("%s:%d <Switch> missing <Switch.Content>...</Switch.Content> wrapper", relSlash, line)
+				continue
+			}
+			if ctrlIdx < openContentIdx || ctrlIdx > closeContentIdx {
+				t.Errorf("%s:%d <Switch.Control> must be nested inside <Switch.Content> for HeroUI v3.2+", relSlash, line)
+			}
+			if strings.Contains(block[openContentIdx:closeContentIdx], "<Description") {
+				t.Errorf("%s:%d <Description> must be a sibling outside <Switch.Content>", relSlash, line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk web/src for Switch anatomy: %v", err)
+	}
+}

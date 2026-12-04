@@ -278,10 +278,10 @@ export function UpstreamKeyFormDrawer({
               isSelected={form.enabled}
               onChange={(enabled) => setForm((p) => ({ ...p, enabled }))}
             >
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
               <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
                 <Label>启用该密钥</Label>
               </Switch.Content>
             </Switch>

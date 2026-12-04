@@ -221,15 +221,15 @@ export function NotificationSettingsDrawer({
                   isSelected={form.enabled}
                   onChange={(enabled) => setForm((p) => ({ ...p, enabled }))}
                 >
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
                   <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
                     <Label>启用 Server酱 Max 推送</Label>
-                    <Description>
-                      开启后将在余额巡检发现低余额、耗尽、恢复或查询报错时自动发送通知
-                    </Description>
                   </Switch.Content>
+                  <Description>
+                    开启后将在余额巡检发现低余额、耗尽、恢复或查询报错时自动发送通知
+                  </Description>
                 </Switch>
 
                 <TextField
@@ -267,15 +267,15 @@ export function NotificationSettingsDrawer({
                       setForm((p) => ({ ...p, clearSendKey }))
                     }
                   >
-                    <Switch.Control>
-                      <Switch.Thumb />
-                    </Switch.Control>
                     <Switch.Content>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
                       <Label className="text-xs">清除数据库中的 SendKey</Label>
-                      <Description className="text-xs">
-                        清除后若已设置环境变量 SERVERCHAN_SENDKEY 将自动回退至环境变量
-                      </Description>
                     </Switch.Content>
+                    <Description className="text-xs">
+                      清除后若已设置环境变量 SERVERCHAN_SENDKEY 将自动回退至环境变量
+                    </Description>
                   </Switch>
                 )}
 
@@ -374,10 +374,12 @@ export function NotificationSettingsDrawer({
                         setForm((p) => ({ ...p, notifyOnLow }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      <Label className="text-xs">余额低于阈值</Label>
+                      <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Label className="text-xs">余额低于阈值</Label>
+                      </Switch.Content>
                     </Switch>
 
                     <Switch
@@ -387,10 +389,12 @@ export function NotificationSettingsDrawer({
                         setForm((p) => ({ ...p, notifyOnEmpty }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      <Label className="text-xs">余额耗尽 (&le; 0)</Label>
+                      <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Label className="text-xs">余额耗尽 (&le; 0)</Label>
+                      </Switch.Content>
                     </Switch>
 
                     <Switch
@@ -400,10 +404,12 @@ export function NotificationSettingsDrawer({
                         setForm((p) => ({ ...p, notifyOnError }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      <Label className="text-xs">余额查询连续异常</Label>
+                      <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Label className="text-xs">余额查询连续异常</Label>
+                      </Switch.Content>
                     </Switch>
 
                     <Switch
@@ -413,10 +419,12 @@ export function NotificationSettingsDrawer({
                         setForm((p) => ({ ...p, notifyOnRecovered }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
-                      <Label className="text-xs">充值/状态恢复正常</Label>
+                      <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Label className="text-xs">充值/状态恢复正常</Label>
+                      </Switch.Content>
                     </Switch>
                   </div>
                 </div>

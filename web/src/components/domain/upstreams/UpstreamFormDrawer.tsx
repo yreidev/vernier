@@ -358,10 +358,10 @@ export function UpstreamFormDrawer({
                         setForm((p) => ({ ...p, clearMgmtToken }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">清除已保存的系统访问令牌</Label>
                       </Switch.Content>
                     </Switch>
@@ -375,15 +375,15 @@ export function UpstreamFormDrawer({
                         setForm((p) => ({ ...p, autoSyncEnabled }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">开启定时自动同步</Label>
-                        <Description className="text-xs">
-                          后台定期同步分组倍率、模型列表与受管密钥
-                        </Description>
                       </Switch.Content>
+                      <Description className="text-xs">
+                        后台定期同步分组倍率、模型列表与受管密钥
+                      </Description>
                     </Switch>
 
                     <NumberField
@@ -442,15 +442,15 @@ export function UpstreamFormDrawer({
                         setForm((p) => ({ ...p, balAutoCheckEnabled }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">启用定时余额巡检</Label>
-                        <Description className="text-xs">
-                          按周期自动刷新渠道与密钥余额并触发告警规则
-                        </Description>
                       </Switch.Content>
+                      <Description className="text-xs">
+                        按周期自动刷新渠道与密钥余额并触发告警规则
+                      </Description>
                     </Switch>
 
                     <NumberField
@@ -505,15 +505,15 @@ export function UpstreamFormDrawer({
                         setForm((p) => ({ ...p, balAutoDisableOnEmpty }))
                       }
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">耗尽自动禁用密钥</Label>
-                        <Description className="text-xs">
-                          仅在确认有限额度 &le; 0 时自动禁用，不限额或接口报错绝不会误禁
-                        </Description>
                       </Switch.Content>
+                      <Description className="text-xs">
+                        仅在确认有限额度 &le; 0 时自动禁用，不限额或接口报错绝不会误禁
+                      </Description>
                     </Switch>
                   </div>
 
@@ -524,15 +524,15 @@ export function UpstreamFormDrawer({
                       setForm((p) => ({ ...p, balCustomEnabled }))
                     }
                   >
-                    <Switch.Control>
-                      <Switch.Thumb />
-                    </Switch.Control>
                     <Switch.Content>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
                       <Label className="text-xs">启用自定义 HTTP 余额适配器</Label>
-                      <Description className="text-xs">
-                        针对非标站点或自有中转（支持 {"{{apiKey}}"} 与 {"{{baseUrl}}"} 占位符）
-                      </Description>
                     </Switch.Content>
+                    <Description className="text-xs">
+                      针对非标站点或自有中转（支持 {"{{apiKey}}"} 与 {"{{baseUrl}}"} 占位符）
+                    </Description>
                   </Switch>
 
                   {form.balCustomEnabled && (
@@ -835,13 +835,13 @@ export function UpstreamFormDrawer({
               isSelected={form.enabled}
               onChange={(enabled) => setForm((p) => ({ ...p, enabled }))}
             >
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
               <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
                 <Label>启用该渠道</Label>
-                <Description>关闭后旗下所有密钥将不参与在线选路</Description>
               </Switch.Content>
+              <Description>关闭后旗下所有密钥将不参与在线选路</Description>
             </Switch>
           </Drawer.Body>
           <Drawer.Footer className="flex-col items-stretch gap-2.5">

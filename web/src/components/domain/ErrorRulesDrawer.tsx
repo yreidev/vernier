@@ -689,15 +689,15 @@ export function ErrorRulesDrawer({
                       isSelected={form.enabled}
                       onChange={(enabled) => setForm((p) => ({ ...p, enabled }))}
                     >
-                      <Switch.Control>
-                        <Switch.Thumb />
-                      </Switch.Control>
                       <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
                         <Label className="text-xs">启用此规则</Label>
-                        <Description className="text-[11px]">
-                          {ERROR_RULE_ACTION_META[form.action].short}
-                        </Description>
                       </Switch.Content>
+                      <Description className="text-[11px]">
+                        {ERROR_RULE_ACTION_META[form.action].short}
+                      </Description>
                     </Switch>
                   </div>
 
@@ -819,9 +819,11 @@ export function ErrorRulesDrawer({
                                   toggleEnabledMutation.mutate({ rule, enabled })
                                 }
                               >
-                                <Switch.Control>
-                                  <Switch.Thumb />
-                                </Switch.Control>
+                                <Switch.Content>
+                                  <Switch.Control>
+                                    <Switch.Thumb />
+                                  </Switch.Control>
+                                </Switch.Content>
                               </Switch>
                             </Table.Cell>
                             <Table.Cell>

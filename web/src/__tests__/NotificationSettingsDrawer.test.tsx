@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NotificationSettingsDrawer } from "../components/shell/NotificationSettingsDrawer";
 import { apiClient } from "../api/client";
+
+afterEach(() => {
+  cleanup();
+});
 
 describe("NotificationSettingsDrawer", () => {
   const getSpy = vi.spyOn(apiClient, "GET");
@@ -126,6 +130,94 @@ describe("NotificationSettingsDrawer", () => {
     fireEvent.click(testBtn);
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith("/notifications/serverchan-max/test");
+    });
+  });
+
+  it("toggles switches by clicking Switch.Control track directly inside Switch.Content (HeroUI v3.2)", async () => {
+    const okResp = new Response(null, { status: 200 });
+    getSpy.mockImplementation((async (path: string) => {
+      if (path === "/notifications/serverchan-max") {
+        return {
+          data: {
+            enabled: false,
+            hasSendKey: true,
+            sendKeyHint: "scx-10...zBPe",
+            sendKeySource: "db",
+            uid: "10406",
+            baseUrl: "",
+            resolvedBaseUrl: "https://10406.max.ft07.com",
+            tags: [],
+            notifyOnLow: true,
+            notifyOnEmpty: true,
+            notifyOnError: false,
+            notifyOnRecovered: true,
+            cooldownMinutes: 360,
+            actionBaseUrl: "",
+          },
+          error: undefined,
+          response: okResp,
+        };
+      }
+      return { data: undefined, error: undefined, response: okResp };
+    }) as typeof apiClient.GET);
+
+    renderDrawer();
+
+    const pressControl = (el: Element) => {
+      fireEvent.pointerDown(el, {
+        button: 0,
+        pointerId: 1,
+        pointerType: "mouse",
+        width: 1,
+        height: 1,
+      });
+      fireEvent.mouseDown(el, { button: 0, detail: 1 });
+      fireEvent.pointerUp(el, {
+        button: 0,
+        pointerId: 1,
+        pointerType: "mouse",
+        width: 1,
+        height: 1,
+      });
+      fireEvent.mouseUp(el, { button: 0, detail: 1 });
+      fireEvent.click(el, { button: 0, detail: 1 });
+    };
+
+    const enableSwitch = (await screen.findByRole("switch", {
+      name: /启用 Server酱 Max 推送/,
+    })) as HTMLInputElement;
+    expect(enableSwitch.checked).toBe(false);
+
+    const enableControl = enableSwitch
+      .closest('[data-slot="switch"]')
+      ?.querySelector('[data-slot="switch-content"] [data-slot="switch-control"]');
+    expect(enableControl).toBeTruthy();
+    // Clicking the visual track span (inside Switch.Content label) must toggle the input.
+    pressControl(enableControl!);
+    expect(enableSwitch.checked).toBe(true);
+
+    const errSwitch = screen.getByRole("switch", {
+      name: /余额查询连续异常/,
+    }) as HTMLInputElement;
+    expect(errSwitch.checked).toBe(false);
+    const errControl = errSwitch
+      .closest('[data-slot="switch"]')
+      ?.querySelector('[data-slot="switch-content"] [data-slot="switch-control"]');
+    expect(errControl).toBeTruthy();
+    pressControl(errControl!);
+    expect(errSwitch.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith(
+        "/notifications/serverchan-max",
+        expect.objectContaining({
+          body: expect.objectContaining({
+            enabled: true,
+            notifyOnError: true,
+          }),
+        }),
+      );
     });
   });
 });

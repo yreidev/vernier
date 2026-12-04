@@ -107,9 +107,11 @@ export function buildUpstreamKeyColumns({
             isSelected={row.enabled}
             onChange={(enabled) => onToggleEnabled(row, enabled)}
           >
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+            </Switch.Content>
           </Switch>
         );
       },
