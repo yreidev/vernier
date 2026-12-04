@@ -381,10 +381,10 @@ func TestDefaultSeedAndFullCRUD_SQLiteMemory(t *testing.T) {
 	if !strings.HasPrefix(plainToken, "sk-vrn-") {
 		t.Fatalf("unexpected client token format: %q", plainToken)
 	}
-	if ck.TokenHash != HashToken(plainToken) {
+	if ck.TokenHash != domain.HashTokenSHA256(plainToken) {
 		t.Fatal("ClientKey.TokenHash does not match SHA-256 of plaintext token")
 	}
-	foundCK, err := s.GetClientKeyByHash(ctx, HashToken(plainToken))
+	foundCK, err := s.GetClientKeyByHash(ctx, domain.HashTokenSHA256(plainToken))
 	if err != nil || foundCK.ID != ck.ID {
 		t.Fatalf("GetClientKeyByHash failed: ck=%+v err=%v", foundCK, err)
 	}
@@ -1353,14 +1353,14 @@ func TestPhaseD_AdvancedFieldsQueueDefaultsAndLegacyClientTokenCompat(t *testing
 	customPlain := "sk-vrn-customtoken0123456789abcdef"
 	ckCustom, _, err := s.CreateClientKey(ctx, &domain.ClientKey{
 		Name:        "Custom Client",
-		TokenHash:   HashToken(customPlain),
-		TokenPrefix: TokenPrefix(customPlain),
+		TokenHash:   domain.HashTokenSHA256(customPlain),
+		TokenPrefix: domain.FormatTokenPrefix(customPlain),
 		Enabled:     true,
 	})
 	if err != nil {
 		t.Fatalf("CreateClientKey(custom): %v", err)
 	}
-	foundCustom, err := s.GetClientKeyByHash(ctx, HashToken(customPlain))
+	foundCustom, err := s.GetClientKeyByHash(ctx, domain.HashTokenSHA256(customPlain))
 	if err != nil || foundCustom.ID != ckCustom.ID {
 		t.Fatalf("custom sk-vrn- token hash lookup failed: ck=%+v err=%v", foundCustom, err)
 	}

@@ -4,19 +4,14 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/yreidev/vernier/internal/domain"
 )
 
 const (
-	aes256KeySize     = 32
-	clientTokenPrefix = "sk-vrn-"
+	aes256KeySize = 32
 )
 
 // Cipher performs AES-256-GCM encryption and decryption for upstream credentials (INV-STORE-01).
@@ -72,34 +67,4 @@ func (c *Cipher) Decrypt(encoded string) (string, error) {
 		return "", fmt.Errorf("store: decrypt aes-gcm: %w", err)
 	}
 	return string(plain), nil
-}
-
-// HashToken computes the lowercase SHA-256 hex digest of a raw client token.
-func HashToken(plain string) string {
-	sum := sha256.Sum256([]byte(plain))
-	return hex.EncodeToString(sum[:])
-}
-
-// TokenPrefix returns a non-sensitive display prefix (e.g. "sk-vrn-8f2a...") for a client token.
-func TokenPrefix(plain string) string {
-	r := []rune(plain)
-	if len(r) == 0 {
-		return ""
-	}
-	if len(r) <= 12 {
-		return domain.MaskSecret(plain)
-	}
-	return string(r[:12]) + "..."
-}
-
-// GenerateClientToken creates a cryptographically random client access token along with its display prefix and SHA-256 hash.
-func GenerateClientToken() (plaintext, prefix, hash string, err error) {
-	buf := make([]byte, 24)
-	if _, err = io.ReadFull(rand.Reader, buf); err != nil {
-		return "", "", "", fmt.Errorf("store: generate client token: %w", err)
-	}
-	plaintext = clientTokenPrefix + hex.EncodeToString(buf)
-	prefix = TokenPrefix(plaintext)
-	hash = HashToken(plaintext)
-	return plaintext, prefix, hash, nil
 }

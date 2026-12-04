@@ -92,3 +92,19 @@ func TestIsPublicHTTPSURL(t *testing.T) {
 		t.Fatalf("expected valid public HTTPS URL, got ok=%v u=%v", ok, u)
 	}
 }
+
+func TestGenerateClientTokenAndHash(t *testing.T) {
+	plain, prefix, hash, err := GenerateClientToken()
+	if err != nil {
+		t.Fatalf("GenerateClientToken error: %v", err)
+	}
+	if !strings.HasPrefix(plain, ClientTokenPrefix) {
+		t.Fatalf("plain = %q, want prefix %q", plain, ClientTokenPrefix)
+	}
+	if prefix != FormatTokenPrefix(plain) || len(prefix) > 16 {
+		t.Fatalf("unexpected prefix %q", prefix)
+	}
+	if hash != HashTokenSHA256(plain) || len(hash) != 64 {
+		t.Fatalf("unexpected sha256 hash %q", hash)
+	}
+}

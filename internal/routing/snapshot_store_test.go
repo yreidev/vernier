@@ -71,7 +71,7 @@ func TestManager_ReloadFromSQLiteStore(t *testing.T) {
 		t.Fatalf("NewLoadedManager: %v", err)
 	}
 
-	gotCK, ok := mgr.FindClientKeyByHash(store.HashToken(plainToken))
+	gotCK, ok := mgr.FindClientKeyByHash(domain.HashTokenSHA256(plainToken))
 	if !ok || gotCK.ID != ck.ID {
 		t.Fatalf("FindClientKeyByHash failed: ok=%v ck=%+v", ok, gotCK)
 	}

@@ -2,8 +2,6 @@ package ingress
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -488,7 +486,7 @@ func (h *Handler) authenticateWithToken(w http.ResponseWriter, token string, met
 		h.rejectAndLog(w, meta, nil, nil, "", http.StatusServiceUnavailable, "api_error", domain.ErrClassServerOrTransport, "auth", "routing table not ready")
 		return nil, false
 	}
-	hash := hashSHA256Hex(token)
+	hash := domain.HashTokenSHA256(token)
 	ck, found := h.routing.FindClientKeyByHash(hash)
 	if !found || ck == nil {
 		h.rejectAndLog(w, meta, nil, nil, "", http.StatusUnauthorized, "authentication_error", domain.ErrClassAuth, "auth", "invalid API key")
@@ -918,9 +916,4 @@ func nonNegativeMs(d time.Duration) int64 {
 		return 0
 	}
 	return ms
-}
-
-func hashSHA256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
 }

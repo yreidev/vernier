@@ -236,7 +236,7 @@ func setupIngressTest() (http.Handler, *mockRouting, *mockInflight, *mockExecuto
 	activeCK := &domain.ClientKey{
 		ID:              "ck_active",
 		Name:            "active",
-		TokenHash:       hashSHA256Hex(tokenActive),
+		TokenHash:       domain.HashTokenSHA256(tokenActive),
 		AllowedGroupIDs: []string{"grp_default", "grp_prod", "grp_fallback"},
 		DefaultGroupID:  "grp_default",
 		ModelAllowlist:  []string{"claude-*", "gpt-5*", "gpt-4o*", "gemini-2.5-*", "text-embedding-*", "bge-*", "dall-e-*", "tts-*", "whisper-*"},
@@ -251,27 +251,27 @@ func setupIngressTest() (http.Handler, *mockRouting, *mockInflight, *mockExecuto
 			"grp_fallback": fallbackGroup,
 		},
 		clientKeys: map[string]*domain.ClientKey{
-			hashSHA256Hex(tokenActive): activeCK,
-			hashSHA256Hex(tokenDisabled): {
+			domain.HashTokenSHA256(tokenActive): activeCK,
+			domain.HashTokenSHA256(tokenDisabled): {
 				ID:        "ck_disabled",
 				Name:      "disabled",
-				TokenHash: hashSHA256Hex(tokenDisabled),
+				TokenHash: domain.HashTokenSHA256(tokenDisabled),
 				Enabled:   false,
 			},
-			hashSHA256Hex(tokenRestricted): {
+			domain.HashTokenSHA256(tokenRestricted): {
 				ID:              "ck_restricted",
 				Name:            "restricted",
-				TokenHash:       hashSHA256Hex(tokenRestricted),
+				TokenHash:       domain.HashTokenSHA256(tokenRestricted),
 				AllowedGroupIDs: []string{"grp_default"},
 				DefaultGroupID:  "grp_default",
 				ModelAllowlist:  []string{"claude-sonnet-*"},
 				MaxConcurrency:  1,
 				Enabled:         true,
 			},
-			hashSHA256Hex(tokenRateLimited): {
+			domain.HashTokenSHA256(tokenRateLimited): {
 				ID:              "ck_ratelimited",
 				Name:            "ratelimited",
-				TokenHash:       hashSHA256Hex(tokenRateLimited),
+				TokenHash:       domain.HashTokenSHA256(tokenRateLimited),
 				AllowedGroupIDs: []string{"grp_default"},
 				DefaultGroupID:  "grp_default",
 				ModelAllowlist:  []string{"*"},
