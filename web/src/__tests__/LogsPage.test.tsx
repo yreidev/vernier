@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LogsPage } from "../pages/LogsPage";
 import { apiClient } from "../api/client";
@@ -24,7 +24,19 @@ describe("LogsPage status filter tabs and drawer stability", () => {
         return { data: { items: [{ id: "grp_default", name: "Default", slug: "default" }] }, error: undefined, response: okResp };
       }
       if (path === "/upstreams") {
-        return { data: { items: [{ id: "up_mock", name: "Mock OpenAI" }] }, error: undefined, response: okResp };
+        return {
+          data: {
+            items: [
+              {
+                id: "up_mock",
+                name: "Mock OpenAI",
+                keys: [{ id: "uk_1", name: "Primary Key" }],
+              },
+            ],
+          },
+          error: undefined,
+          response: okResp,
+        };
       }
       if (path === "/logs") {
         const status = opts?.params?.query?.status ?? "all";
@@ -107,8 +119,36 @@ describe("LogsPage status filter tabs and drawer stability", () => {
                 cacheWriteTokens: 0,
                 estimatedCostUsd: 0,
               },
+              {
+                id: "req_401_reject",
+                createdAt: "2026-12-03T01:13:00Z",
+                clientKeyId: "ck_1",
+                groupId: "",
+                routingStrategy: "auto_cost",
+                inboundProtocol: "openai_chat",
+                upstreamProtocol: "",
+                isPassthrough: false,
+                requestedModel: "gpt-ingress-reject",
+                upstreamModel: "",
+                upstreamId: "",
+                upstreamKeyId: "",
+                statusCode: 401,
+                errorClass: "auth_error",
+                errorMessage: "unauthorized key",
+                attempts: 0,
+                hedged: false,
+                hedgeWon: false,
+                cacheAffinityHit: false,
+                ttftMs: 0,
+                totalMs: 3,
+                inputTokens: 0,
+                outputTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                estimatedCostUsd: 0,
+              },
             ],
-            total: 1,
+            total: 2,
             page: 1,
             pageSize: 20,
           },
@@ -133,6 +173,12 @@ describe("LogsPage status filter tabs and drawer stability", () => {
 
     await waitFor(() => {
       expect(screen.getByText("gpt-forensics-fail")).toBeTruthy();
+      expect(screen.getByText("上游渠道")).toBeTruthy();
+      const table = within(screen.getByLabelText("请求日志列表"));
+      expect(table.getByText("Mock OpenAI")).toBeTruthy();
+      expect(table.getByText("Primary Key")).toBeTruthy();
+      expect(table.getByText("Default")).toBeTruthy();
+      expect(table.getByText("—")).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("tab", { name: "客户端取消 (499)" }));

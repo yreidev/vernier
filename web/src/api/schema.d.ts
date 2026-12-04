@@ -148,6 +148,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/upstreams/check-balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checkAllUpstreamBalances"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/upstreams/{upstreamId}/check-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checkUpstreamBalance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/upstreams/{upstreamId}/newapi/preview": {
         parameters: {
             query?: never;
@@ -254,6 +286,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["syncUpstreamKeyRatio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/upstream-keys/{keyId}/check-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checkUpstreamKeyBalance"];
         delete?: never;
         options?: never;
         head?: never;
@@ -430,6 +478,38 @@ export interface paths {
         get: operations["listSystemEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/serverchan-max": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getServerChanMaxSettings"];
+        put: operations["updateServerChanMaxSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/serverchan-max/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["testServerChanMaxNotification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -806,7 +886,7 @@ export interface components {
             items: components["schemas"]["UpstreamView"][];
         };
         /** @enum {string} */
-        UpstreamType: "auto" | "standard" | "new_api" | "sub2api" | "cchp";
+        UpstreamType: "auto" | "standard" | "new_api" | "sub2api" | "cchp" | "cch" | "litellm" | "crs";
         UpstreamSyncConfigInput: {
             /** @default false */
             autoSyncEnabled: boolean;
@@ -870,6 +950,7 @@ export interface components {
             /** @default false */
             clearMgmtToken: boolean;
             syncConfig?: components["schemas"]["UpstreamSyncConfigInput"];
+            balanceConfig?: components["schemas"]["UpstreamBalanceConfigInput"];
             /** @default true */
             enabled: boolean;
         };
@@ -909,6 +990,8 @@ export interface components {
             hasMgmtToken: boolean;
             mgmtTokenHint: string;
             syncConfig: components["schemas"]["UpstreamSyncConfigView"];
+            balanceConfig: components["schemas"]["UpstreamBalanceConfigView"];
+            balanceSnapshot?: components["schemas"]["BalanceSnapshot"];
             enabled: boolean;
             keys: components["schemas"]["UpstreamKeyView"][];
             /** Format: date-time */
@@ -996,6 +1079,7 @@ export interface components {
             ratioSource: string;
             /** Format: date-time */
             ratioSyncedAt?: string | null;
+            balanceSnapshot?: components["schemas"]["BalanceSnapshot"];
             enabled: boolean;
             /** Format: double */
             healthScore: number;
@@ -1577,6 +1661,132 @@ export interface components {
             targetVersion?: string;
             message?: string;
         };
+        /** @enum {string} */
+        BalanceStatus: "unchecked" | "ok" | "unlimited" | "low" | "empty" | "unsupported" | "error";
+        BalanceWindow: {
+            name: string;
+            /** Format: double */
+            used: number;
+            /** Format: double */
+            limit: number;
+            /** Format: double */
+            remaining: number;
+            unit?: string;
+            /** Format: int64 */
+            resetAt?: number | null;
+        };
+        BalanceSnapshot: {
+            status: components["schemas"]["BalanceStatus"];
+            source?: string;
+            scope?: string;
+            /** Format: double */
+            amount?: number | null;
+            currency?: string;
+            unlimited?: boolean;
+            /** Format: double */
+            used?: number | null;
+            planName?: string;
+            windows?: components["schemas"]["BalanceWindow"][];
+            note?: string;
+            error?: string;
+            /** Format: date-time */
+            checkedAt?: string | null;
+            /** Format: date-time */
+            lastSuccessAt?: string | null;
+        } | null;
+        CustomBalanceConfig: {
+            enabled?: boolean;
+            url?: string;
+            method?: string;
+            headers?: {
+                [key: string]: string;
+            };
+            body?: string;
+            jsonPath?: string;
+            usedJsonPath?: string;
+            limitJsonPath?: string;
+            /** Format: double */
+            divisor?: number;
+            currency?: string;
+        } | null;
+        UpstreamBalanceConfigInput: {
+            autoCheckEnabled?: boolean;
+            intervalMinutes?: number;
+            /** Format: double */
+            lowThreshold?: number;
+            autoDisableOnEmpty?: boolean;
+            custom?: components["schemas"]["CustomBalanceConfig"];
+        };
+        UpstreamBalanceConfigView: {
+            autoCheckEnabled: boolean;
+            intervalMinutes: number;
+            /** Format: double */
+            lowThreshold: number;
+            autoDisableOnEmpty: boolean;
+            custom?: components["schemas"]["CustomBalanceConfig"];
+        };
+        KeyBalanceCheckResponse: {
+            keyId: string;
+            keyName: string;
+            snapshot?: components["schemas"]["BalanceSnapshot"];
+            autoDisabled: boolean;
+            key?: components["schemas"]["UpstreamKeyView"];
+        };
+        UpstreamBalanceCheckResponse: {
+            upstreamId: string;
+            upstreamName: string;
+            snapshot?: components["schemas"]["BalanceSnapshot"];
+            keys: components["schemas"]["KeyBalanceCheckResponse"][];
+            upstream?: components["schemas"]["UpstreamView"];
+        };
+        AllBalancesCheckResponse: {
+            checkedUpstreams: number;
+            checkedKeys: number;
+            errors: number;
+            results: components["schemas"]["UpstreamBalanceCheckResponse"][];
+        };
+        /** @enum {string} */
+        ServerChanMaxSendKeySource: "db" | "env" | "none";
+        ServerChanMaxSettingsView: {
+            enabled: boolean;
+            hasSendKey: boolean;
+            sendKeyHint: string;
+            sendKeySource: components["schemas"]["ServerChanMaxSendKeySource"];
+            uid: string;
+            baseUrl: string;
+            tags: string[];
+            notifyOnLow: boolean;
+            notifyOnEmpty: boolean;
+            notifyOnError: boolean;
+            notifyOnRecovered: boolean;
+            cooldownMinutes: number;
+            actionBaseUrl: string;
+            /** Format: date-time */
+            lastPushedAt?: string | null;
+            lastPushId?: string;
+            lastError?: string;
+        };
+        ServerChanMaxSettingsUpdateRequest: {
+            enabled: boolean;
+            sendKey?: string;
+            /** @default false */
+            clearSendKey: boolean;
+            baseUrl?: string;
+            tags?: string[];
+            notifyOnLow: boolean;
+            notifyOnEmpty: boolean;
+            notifyOnError: boolean;
+            notifyOnRecovered: boolean;
+            cooldownMinutes: number;
+            actionBaseUrl?: string;
+        };
+        ServerChanMaxTestResponse: {
+            ok: boolean;
+            pushId: string;
+            messageId: string;
+            requestId: string;
+            message: string;
+        };
     };
     responses: {
         /** @description Structured API error */
@@ -1850,6 +2060,49 @@ export interface operations {
             404: components["responses"]["ErrorResponse"];
         };
     };
+    checkAllUpstreamBalances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Checked balances across all enabled upstreams */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllBalancesCheckResponse"];
+                };
+            };
+        };
+    };
+    checkUpstreamBalance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upstreamId: components["parameters"]["UpstreamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Checked balance for all keys under an upstream */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpstreamBalanceCheckResponse"];
+                };
+            };
+            404: components["responses"]["ErrorResponse"];
+        };
+    };
     previewNewApiGroups: {
         parameters: {
             query?: never;
@@ -2050,6 +2303,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SyncKeyRatioResponse"];
+                };
+            };
+            404: components["responses"]["ErrorResponse"];
+        };
+    };
+    checkUpstreamKeyBalance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                keyId: components["parameters"]["KeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Checked balance for a single upstream key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyBalanceCheckResponse"];
                 };
             };
             404: components["responses"]["ErrorResponse"];
@@ -2435,6 +2711,73 @@ export interface operations {
                     "application/json": components["schemas"]["SystemEventsResponse"];
                 };
             };
+        };
+    };
+    getServerChanMaxSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Masked ServerChan Max alert notification settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerChanMaxSettingsView"];
+                };
+            };
+        };
+    };
+    updateServerChanMaxSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerChanMaxSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated masked ServerChan Max settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerChanMaxSettingsView"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+        };
+    };
+    testServerChanMaxNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sent a test notification to ServerChan Max */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerChanMaxTestResponse"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            502: components["responses"]["ErrorResponse"];
         };
     };
     listErrorRules: {

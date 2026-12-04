@@ -246,6 +246,52 @@ func (m *memSyncStore) UpdateUpstreamKeyRatio(
 	return &cp, nil
 }
 
+func (m *memSyncStore) UpdateUpstreamBalanceSnapshot(_ context.Context, upstreamID string, snap *domain.BalanceSnapshot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.upstreams[upstreamID]
+	if !ok {
+		return ErrNotFound
+	}
+	if snap != nil {
+		cp := *snap
+		u.BalanceSnapshot = &cp
+	} else {
+		u.BalanceSnapshot = nil
+	}
+	m.upstreams[upstreamID] = u
+	return nil
+}
+
+func (m *memSyncStore) UpdateUpstreamKeyBalanceSnapshot(_ context.Context, keyID string, snap *domain.BalanceSnapshot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k, ok := m.keys[keyID]
+	if !ok {
+		return ErrNotFound
+	}
+	if snap != nil {
+		cp := *snap
+		k.BalanceSnapshot = &cp
+	} else {
+		k.BalanceSnapshot = nil
+	}
+	m.keys[keyID] = k
+	return nil
+}
+
+func (m *memSyncStore) SetUpstreamKeyEnabled(_ context.Context, keyID string, enabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k, ok := m.keys[keyID]
+	if !ok {
+		return ErrNotFound
+	}
+	k.Enabled = enabled
+	m.keys[keyID] = k
+	return nil
+}
+
 type noopRouting struct {
 	mu      sync.Mutex
 	reloads int

@@ -8,6 +8,7 @@ import {
   ArrowUpFromLine,
   ArrowsRotateRight,
   Bell,
+  BellDot,
   BranchesRight,
   ChartAreaStacked,
   Clock,
@@ -36,6 +37,7 @@ interface CommandPaletteProps {
   onToggleTheme: () => void;
   onRefreshAll: () => void;
   onOpenSystemEvents?: () => void;
+  onOpenNotifications?: () => void;
   onOpenVersionModal?: () => void;
   theme: "light" | "dark";
 }
@@ -47,6 +49,7 @@ export function CommandPalette({
   onToggleTheme,
   onRefreshAll,
   onOpenSystemEvents,
+  onOpenNotifications,
   onOpenVersionModal,
   theme,
 }: CommandPaletteProps) {
@@ -152,6 +155,18 @@ export function CommandPalette({
             },
           ]
         : []),
+      ...(onOpenNotifications
+        ? [
+            {
+              id: "act-scmax-notifications",
+              label: "配置 Server酱 Max 告警推送",
+              description: "管理余额告警 SendKey、触发条件、冷却期与交互回调",
+              group: "快捷操作" as const,
+              icon: <BellDot className="size-4 text-muted" />,
+              onSelect: onOpenNotifications,
+            },
+          ]
+        : []),
       ...(onOpenVersionModal
         ? [
             {
@@ -196,6 +211,7 @@ export function CommandPalette({
     ],
     [
       onNavigate,
+      onOpenNotifications,
       onOpenSystemEvents,
       onOpenVersionModal,
       onRefreshAll,

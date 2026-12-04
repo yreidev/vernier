@@ -64,26 +64,52 @@ func (sc *Scheduler) RunOnce(ctx context.Context) {
 	}
 
 	now := sc.svc.now()
+	var dueBalanceIDs []string
 	for i := range upstreams {
 		u := &upstreams[i]
-		if !u.Enabled || !u.SyncConfig.AutoSyncEnabled {
+		if !u.Enabled {
 			continue
 		}
 
-		intervalMin := u.SyncConfig.IntervalMinutes
-		if intervalMin <= 0 {
-			intervalMin = 60
-		}
-		if u.SyncConfig.LastSyncedAt != nil {
-			elapsed := now.Sub(*u.SyncConfig.LastSyncedAt)
-			if elapsed < time.Duration(intervalMin)*time.Minute {
-				continue
+		if u.SyncConfig.AutoSyncEnabled {
+			intervalMin := u.SyncConfig.IntervalMinutes
+			if intervalMin <= 0 {
+				intervalMin = 60
+			}
+			syncDue := true
+			if u.SyncConfig.LastSyncedAt != nil {
+				if now.Sub(*u.SyncConfig.LastSyncedAt) < time.Duration(intervalMin)*time.Minute {
+					syncDue = false
+				}
+			}
+			if syncDue {
+				runCtx, cancel := context.WithTimeout(ctx, perUpstreamSyncLimit)
+				sc.syncDueUpstream(runCtx, u, now)
+				cancel()
 			}
 		}
 
-		runCtx, cancel := context.WithTimeout(ctx, perUpstreamSyncLimit)
-		sc.syncDueUpstream(runCtx, u, now)
-		cancel()
+		if u.BalanceConfig.AutoCheckEnabled {
+			balInterval := u.BalanceConfig.IntervalMinutes
+			if balInterval < 5 {
+				balInterval = 60
+			}
+			balDue := true
+			if u.BalanceSnapshot != nil && u.BalanceSnapshot.CheckedAt != nil {
+				if now.Sub(*u.BalanceSnapshot.CheckedAt) < time.Duration(balInterval)*time.Minute {
+					balDue = false
+				}
+			}
+			if balDue {
+				dueBalanceIDs = append(dueBalanceIDs, u.ID)
+			}
+		}
+	}
+
+	if len(dueBalanceIDs) > 0 {
+		if _, err := sc.svc.CheckUpstreamsBalanceBatch(ctx, dueBalanceIDs); err != nil {
+			slog.Warn("upstreamsync scheduler balance check batch failed", "err", err)
+		}
 	}
 }
 

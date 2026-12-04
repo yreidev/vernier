@@ -98,6 +98,17 @@ export function RequestLogDetailDrawer({
   });
 
   const detail = detailQuery.data;
+  const activeAttempt = detail
+    ? detail.attemptTrail.find((a) => a.won) ??
+      detail.attemptTrail[detail.attemptTrail.length - 1]
+    : undefined;
+  const upstreamLabel =
+    activeAttempt?.upstreamName ||
+    (detail?.summary.upstreamId ? detail.summary.upstreamId.slice(0, 12) : "");
+  const upstreamKeyLabel =
+    activeAttempt?.keyName && activeAttempt.keyName !== upstreamLabel
+      ? activeAttempt.keyName
+      : "";
 
   const handleCopyDiagnosticBundle = async () => {
     if (!detail) return;
@@ -186,8 +197,12 @@ export function RequestLogDetailDrawer({
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <ProtocolChip protocol={detail.summary.inboundProtocol} />
-                      <span className="text-xs text-muted">→</span>
-                      <ProtocolChip protocol={detail.summary.upstreamProtocol} />
+                      {detail.summary.upstreamProtocol && (
+                        <>
+                          <span className="text-xs text-muted">→</span>
+                          <ProtocolChip protocol={detail.summary.upstreamProtocol} />
+                        </>
+                      )}
                       <Chip
                         size="sm"
                         variant="soft"
@@ -198,6 +213,12 @@ export function RequestLogDetailDrawer({
                       {detail.summary.operation && (
                         <Chip size="sm" variant="soft" color="default">
                           {formatOperationLabel(detail.summary.operation)}
+                        </Chip>
+                      )}
+                      {upstreamLabel && (
+                        <Chip size="sm" variant="soft" color="default">
+                          上游：{upstreamLabel}
+                          {upstreamKeyLabel ? ` · ${upstreamKeyLabel}` : ""}
                         </Chip>
                       )}
                       {detail.summary.clientAgent && (

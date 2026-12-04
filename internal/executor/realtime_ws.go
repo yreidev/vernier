@@ -505,6 +505,7 @@ func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *
 		res.Attempts = len(res.AttemptTrail)
 		res.TotalMs = time.Since(reqStart).Milliseconds()
 		res.Err = lastDialErr
+		backfillFailedRouteTarget(&res)
 
 		if errors.Is(lastDialErr, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
 			res.StatusCode = 499

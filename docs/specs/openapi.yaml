@@ -180,6 +180,34 @@ paths:
         "404":
           $ref: "#/components/responses/ErrorResponse"
 
+  /upstreams/check-balances:
+    post:
+      operationId: checkAllUpstreamBalances
+      tags: [upstreams]
+      responses:
+        "200":
+          description: Checked balances across all enabled upstreams
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AllBalancesCheckResponse"
+
+  /upstreams/{upstreamId}/check-balance:
+    post:
+      operationId: checkUpstreamBalance
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/UpstreamId"
+      responses:
+        "200":
+          description: Checked balance for all keys under an upstream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamBalanceCheckResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
   /upstreams/{upstreamId}/newapi/preview:
     post:
       operationId: previewNewApiGroups
@@ -335,6 +363,22 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SyncKeyRatioResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /upstream-keys/{keyId}/check-balance:
+    post:
+      operationId: checkUpstreamKeyBalance
+      tags: [upstreams]
+      parameters:
+        - $ref: "#/components/parameters/KeyId"
+      responses:
+        "200":
+          description: Checked balance for a single upstream key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeyBalanceCheckResponse"
         "404":
           $ref: "#/components/responses/ErrorResponse"
 
@@ -604,6 +648,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SystemEventsResponse"
+
+  /notifications/serverchan-max:
+    get:
+      operationId: getServerChanMaxSettings
+      tags: [notifications]
+      responses:
+        "200":
+          description: Masked ServerChan Max alert notification settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerChanMaxSettingsView"
+    put:
+      operationId: updateServerChanMaxSettings
+      tags: [notifications]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerChanMaxSettingsUpdateRequest"
+      responses:
+        "200":
+          description: Updated masked ServerChan Max settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerChanMaxSettingsView"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /notifications/serverchan-max/test:
+    post:
+      operationId: testServerChanMaxNotification
+      tags: [notifications]
+      responses:
+        "200":
+          description: Sent a test notification to ServerChan Max
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerChanMaxTestResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
 
   /error-rules:
     get:
@@ -1437,7 +1527,7 @@ components:
 
     UpstreamType:
       type: string
-      enum: [auto, standard, new_api, sub2api, cchp]
+      enum: [auto, standard, new_api, sub2api, cchp, cch, litellm, crs]
 
     UpstreamSyncConfigInput:
       type: object
@@ -1559,6 +1649,8 @@ components:
           default: false
         syncConfig:
           $ref: "#/components/schemas/UpstreamSyncConfigInput"
+        balanceConfig:
+          $ref: "#/components/schemas/UpstreamBalanceConfigInput"
         enabled:
           type: boolean
           default: true
@@ -1589,6 +1681,7 @@ components:
         - hasMgmtToken
         - mgmtTokenHint
         - syncConfig
+        - balanceConfig
         - enabled
         - keys
         - createdAt
@@ -1657,6 +1750,10 @@ components:
           type: string
         syncConfig:
           $ref: "#/components/schemas/UpstreamSyncConfigView"
+        balanceConfig:
+          $ref: "#/components/schemas/UpstreamBalanceConfigView"
+        balanceSnapshot:
+          $ref: "#/components/schemas/BalanceSnapshot"
         enabled:
           type: boolean
         keys:
@@ -1863,6 +1960,8 @@ components:
           type: string
           format: date-time
           nullable: true
+        balanceSnapshot:
+          $ref: "#/components/schemas/BalanceSnapshot"
         enabled:
           type: boolean
         healthScore:
@@ -3208,6 +3307,294 @@ components:
         restarting:
           type: boolean
         targetVersion:
+          type: string
+        message:
+          type: string
+
+    BalanceStatus:
+      type: string
+      enum: [unchecked, ok, unlimited, low, empty, unsupported, error]
+
+    BalanceWindow:
+      type: object
+      required: [name, used, limit, remaining]
+      properties:
+        name:
+          type: string
+        used:
+          type: number
+          format: double
+        limit:
+          type: number
+          format: double
+        remaining:
+          type: number
+          format: double
+        unit:
+          type: string
+        resetAt:
+          type: integer
+          format: int64
+          nullable: true
+
+    BalanceSnapshot:
+      type: object
+      nullable: true
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/BalanceStatus"
+        source:
+          type: string
+        scope:
+          type: string
+        amount:
+          type: number
+          format: double
+          nullable: true
+        currency:
+          type: string
+        unlimited:
+          type: boolean
+        used:
+          type: number
+          format: double
+          nullable: true
+        planName:
+          type: string
+        windows:
+          type: array
+          items:
+            $ref: "#/components/schemas/BalanceWindow"
+        note:
+          type: string
+        error:
+          type: string
+        checkedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastSuccessAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    CustomBalanceConfig:
+      type: object
+      nullable: true
+      properties:
+        enabled:
+          type: boolean
+        url:
+          type: string
+        method:
+          type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        body:
+          type: string
+        jsonPath:
+          type: string
+        usedJsonPath:
+          type: string
+        limitJsonPath:
+          type: string
+        divisor:
+          type: number
+          format: double
+        currency:
+          type: string
+
+    UpstreamBalanceConfigInput:
+      type: object
+      properties:
+        autoCheckEnabled:
+          type: boolean
+        intervalMinutes:
+          type: integer
+          minimum: 5
+          maximum: 1440
+        lowThreshold:
+          type: number
+          format: double
+          minimum: 0
+        autoDisableOnEmpty:
+          type: boolean
+        custom:
+          $ref: "#/components/schemas/CustomBalanceConfig"
+
+    UpstreamBalanceConfigView:
+      type: object
+      required: [autoCheckEnabled, intervalMinutes, lowThreshold, autoDisableOnEmpty]
+      properties:
+        autoCheckEnabled:
+          type: boolean
+        intervalMinutes:
+          type: integer
+        lowThreshold:
+          type: number
+          format: double
+        autoDisableOnEmpty:
+          type: boolean
+        custom:
+          $ref: "#/components/schemas/CustomBalanceConfig"
+
+    KeyBalanceCheckResponse:
+      type: object
+      required: [keyId, keyName, autoDisabled]
+      properties:
+        keyId:
+          type: string
+        keyName:
+          type: string
+        snapshot:
+          $ref: "#/components/schemas/BalanceSnapshot"
+        autoDisabled:
+          type: boolean
+        key:
+          $ref: "#/components/schemas/UpstreamKeyView"
+
+    UpstreamBalanceCheckResponse:
+      type: object
+      required: [upstreamId, upstreamName, keys]
+      properties:
+        upstreamId:
+          type: string
+        upstreamName:
+          type: string
+        snapshot:
+          $ref: "#/components/schemas/BalanceSnapshot"
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/KeyBalanceCheckResponse"
+        upstream:
+          $ref: "#/components/schemas/UpstreamView"
+
+    AllBalancesCheckResponse:
+      type: object
+      required: [checkedUpstreams, checkedKeys, errors, results]
+      properties:
+        checkedUpstreams:
+          type: integer
+        checkedKeys:
+          type: integer
+        errors:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/UpstreamBalanceCheckResponse"
+
+    ServerChanMaxSendKeySource:
+      type: string
+      enum: [db, env, none]
+
+    ServerChanMaxSettingsView:
+      type: object
+      required:
+        - enabled
+        - hasSendKey
+        - sendKeyHint
+        - sendKeySource
+        - uid
+        - baseUrl
+        - tags
+        - notifyOnLow
+        - notifyOnEmpty
+        - notifyOnError
+        - notifyOnRecovered
+        - cooldownMinutes
+        - actionBaseUrl
+      properties:
+        enabled:
+          type: boolean
+        hasSendKey:
+          type: boolean
+        sendKeyHint:
+          type: string
+        sendKeySource:
+          $ref: "#/components/schemas/ServerChanMaxSendKeySource"
+        uid:
+          type: string
+        baseUrl:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        notifyOnLow:
+          type: boolean
+        notifyOnEmpty:
+          type: boolean
+        notifyOnError:
+          type: boolean
+        notifyOnRecovered:
+          type: boolean
+        cooldownMinutes:
+          type: integer
+        actionBaseUrl:
+          type: string
+        lastPushedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastPushId:
+          type: string
+        lastError:
+          type: string
+
+    ServerChanMaxSettingsUpdateRequest:
+      type: object
+      required:
+        - enabled
+        - notifyOnLow
+        - notifyOnEmpty
+        - notifyOnError
+        - notifyOnRecovered
+        - cooldownMinutes
+      properties:
+        enabled:
+          type: boolean
+        sendKey:
+          type: string
+        clearSendKey:
+          type: boolean
+          default: false
+        baseUrl:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        notifyOnLow:
+          type: boolean
+        notifyOnEmpty:
+          type: boolean
+        notifyOnError:
+          type: boolean
+        notifyOnRecovered:
+          type: boolean
+        cooldownMinutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+        actionBaseUrl:
+          type: string
+
+    ServerChanMaxTestResponse:
+      type: object
+      required: [ok, pushId, messageId, requestId, message]
+      properties:
+        ok:
+          type: boolean
+        pushId:
+          type: string
+        messageId:
+          type: string
+        requestId:
           type: string
         message:
           type: string

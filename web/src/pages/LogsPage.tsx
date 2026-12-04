@@ -161,6 +161,32 @@ export function LogsPage() {
     setPage(1);
   };
 
+  const upstreamNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of upstreamsQuery.data?.items ?? []) {
+      map.set(u.id, u.name);
+    }
+    return map;
+  }, [upstreamsQuery.data?.items]);
+
+  const keyNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of upstreamsQuery.data?.items ?? []) {
+      for (const k of u.keys ?? []) {
+        map.set(k.id, k.name);
+      }
+    }
+    return map;
+  }, [upstreamsQuery.data?.items]);
+
+  const groupNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of groupsQuery.data?.items ?? []) {
+      map.set(g.id, g.name);
+    }
+    return map;
+  }, [groupsQuery.data?.items]);
+
   const columns = useMemo(
     () => [
       logColumnHelper.accessor("createdAt", {
@@ -222,9 +248,61 @@ export function LogsPage() {
           );
         },
       }),
+      logColumnHelper.accessor("upstreamId", {
+        header: "上游渠道",
+        cell: (info) => {
+          const row = info.row.original;
+          if (!row.upstreamId) {
+            return <span className="text-xs text-muted">—</span>;
+          }
+          const upstreamName =
+            upstreamNameById.get(row.upstreamId) ?? row.upstreamId.slice(0, 12);
+          const keyName = row.upstreamKeyId
+            ? (keyNameById.get(row.upstreamKeyId) ??
+              row.upstreamKeyId.slice(0, 10))
+            : "";
+          const showKeySublabel = Boolean(keyName && keyName !== upstreamName);
+          return (
+            <div className="flex flex-col gap-0.5 text-xs">
+              <span
+                className="max-w-[160px] truncate font-medium text-foreground"
+                title={upstreamName}
+              >
+                {upstreamName}
+              </span>
+              {showKeySublabel && (
+                <span
+                  className="max-w-[160px] truncate text-[11px] text-muted"
+                  title={keyName}
+                >
+                  {keyName}
+                </span>
+              )}
+            </div>
+          );
+        },
+      }),
       logColumnHelper.accessor("routingStrategy", {
-        header: "策略",
-        cell: (info) => <StrategyChip strategy={info.getValue()} />,
+        header: "策略 / 分组",
+        cell: (info) => {
+          const row = info.row.original;
+          const groupLabel = row.groupId
+            ? (groupNameById.get(row.groupId) ?? row.groupId.slice(0, 12))
+            : "";
+          return (
+            <div className="flex flex-col items-start gap-0.5 text-xs">
+              <StrategyChip strategy={info.getValue()} />
+              {groupLabel && (
+                <span
+                  className="max-w-[140px] truncate text-[11px] text-muted"
+                  title={groupLabel}
+                >
+                  {groupLabel}
+                </span>
+              )}
+            </div>
+          );
+        },
       }),
       logColumnHelper.accessor("statusCode", {
         header: "状态 / 诊断摘要",
@@ -332,7 +410,7 @@ export function LogsPage() {
         },
       }),
     ],
-    [],
+    [upstreamNameById, keyNameById, groupNameById],
   );
 
   const rawItems = logsQuery.data?.items;
@@ -617,7 +695,7 @@ export function LogsPage() {
           <Table.ScrollContainer>
             <Table.Content
               aria-label="请求日志列表"
-              className="min-w-[920px]"
+              className="min-w-[1060px]"
               selectionMode="none"
             >
               <Table.Header>

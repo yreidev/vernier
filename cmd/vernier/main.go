@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -27,6 +28,7 @@ import (
 	"github.com/yreidev/vernier/internal/health"
 	"github.com/yreidev/vernier/internal/inflight"
 	"github.com/yreidev/vernier/internal/ingress"
+	"github.com/yreidev/vernier/internal/notify"
 	"github.com/yreidev/vernier/internal/protocol"
 	"github.com/yreidev/vernier/internal/ratelimit"
 	"github.com/yreidev/vernier/internal/release"
@@ -181,7 +183,20 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 	}
 
 	adminStore := &adminStoreAdapter{s: st, pool: engine.ClientPool(), flow: flowBus}
-	syncSvc := upstreamsync.NewService(adminStore, routingMgr)
+	scmaxKeyMaterial := append(append([]byte(nil), cfg.MasterKey...), []byte(":scmax-action")...)
+	if len(cfg.MasterKey) == 0 {
+		scmaxKeyMaterial = []byte(cfg.SessionSecret + ":scmax-action")
+	}
+	scmaxHMACSecret := sha256.Sum256(scmaxKeyMaterial)
+	notifyDispatcher := notify.NewDispatcher(adminStore, cfg.ServerChanSendKey, scmaxHMACSecret[:], func(ev domain.SystemEvent) {
+		flowBus.RecordSystemEvent(ev)
+	})
+	syncSvc := upstreamsync.NewService(
+		adminStore,
+		routingMgr,
+		upstreamsync.WithEventSink(flowBus.RecordSystemEvent),
+		upstreamsync.WithBalanceAlertSink(notifyDispatcher.NotifyBalanceEvents),
+	)
 	syncSched := upstreamsync.NewScheduler(syncSvc, upstreamsync.DefaultCheckInterval)
 
 	effectiveRepo := resolveUpdateRepo(cfg)
@@ -220,22 +235,24 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 	}
 
 	adminSrv := admin.NewServer(admin.Dependencies{
-		Version:      version,
-		Auth:         authMgr,
-		Store:        adminStore,
-		Routing:      routingMgr,
-		Scheduler:    sched,
-		Health:       healthTracker,
-		Inflight:     inflightProv,
-		Sessions:     sessionProv,
-		RateLimiter:  rateProv,
-		Queue:        queueProv,
-		FlowObserver: flowBus,
-		Cluster:      clusterMgr,
-		GatewayAddr:  cfg.Addr,
-		UpstreamOps:  &adminUpstreamOpsAdapter{engine: engine, flow: flowBus},
-		UpstreamSync: syncSvc,
-		Updater:      updateMgr,
+		Version:              version,
+		Auth:                 authMgr,
+		Store:                adminStore,
+		Routing:              routingMgr,
+		Scheduler:            sched,
+		Health:               healthTracker,
+		Inflight:             inflightProv,
+		Sessions:             sessionProv,
+		RateLimiter:          rateProv,
+		Queue:                queueProv,
+		FlowObserver:         flowBus,
+		Cluster:              clusterMgr,
+		GatewayAddr:          cfg.Addr,
+		UpstreamOps:          &adminUpstreamOpsAdapter{engine: engine, flow: flowBus},
+		UpstreamSync:         syncSvc,
+		Notifier:             notifyDispatcher,
+		EnvServerChanSendKey: cfg.ServerChanSendKey,
+		Updater:              updateMgr,
 	})
 
 	execAdapter := &ingressExecutorAdapter{engine: engine, routing: routingMgr}
@@ -275,6 +292,10 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 			"redisHealthy": clusterMgr.RedisHealthy(),
 		})
 	})
+
+	scmaxActionHandler := buildSCMaxActionHandler(scmaxHMACSecret[:], adminStore, syncSvc, routingMgr, flowBus)
+	root.Post("/api/scmax/action", scmaxActionHandler)
+	root.Get("/api/scmax/action", scmaxActionHandler)
 
 	ingressHandler.Mount(root)
 	root.Mount("/api/admin", adminSrv.Handler())
@@ -815,4 +836,99 @@ func main() {
 	}
 
 	slog.Info("Vernier stopped cleanly")
+}
+
+func buildSCMaxActionHandler(
+	hmacSecret []byte,
+	adminStore *adminStoreAdapter,
+	syncSvc *upstreamsync.Service,
+	routingMgr domain.RoutingProvider,
+	flowBus domain.FlowObserver,
+) http.HandlerFunc {
+	writeJSON := func(w http.ResponseWriter, status int, payload map[string]any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(payload)
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		action, targetID, err := notify.VerifyActionRequest(hmacSecret, r.URL.Query(), time.Now())
+		if err != nil {
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"ok":      false,
+				"message": "invalid or expired action signature",
+			})
+			return
+		}
+		switch action {
+		case notify.ActionRecheckBalances:
+			if syncSvc == nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"ok":      false,
+					"message": "balance sync service unavailable",
+				})
+				return
+			}
+			res, err := syncSvc.CheckAllUpstreamsBalance(r.Context())
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{
+					"ok":      false,
+					"message": err.Error(),
+				})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":               true,
+				"checkedUpstreams": res.CheckedUpstreams,
+				"checkedKeys":      res.CheckedKeys,
+				"errors":           res.Errors,
+				"message":          fmt.Sprintf("已复检 %d 个渠道 / %d 把密钥", res.CheckedUpstreams, res.CheckedKeys),
+			})
+
+		case notify.ActionDisableKey:
+			cleanID := strings.TrimSpace(targetID)
+			if cleanID == "" || adminStore == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"ok":      false,
+					"message": "missing target key id",
+				})
+				return
+			}
+			if err := adminStore.SetUpstreamKeyEnabled(r.Context(), cleanID, false); err != nil {
+				status := http.StatusInternalServerError
+				if errors.Is(err, admin.ErrNotFound) {
+					status = http.StatusNotFound
+				}
+				writeJSON(w, status, map[string]any{
+					"ok":      false,
+					"message": err.Error(),
+				})
+				return
+			}
+			if routingMgr != nil {
+				_ = routingMgr.Reload(r.Context())
+			}
+			if flowBus != nil {
+				flowBus.RecordSystemEvent(domain.SystemEvent{
+					ID:        fmt.Sprintf("ev_scmax_%d", time.Now().UnixNano()),
+					Timestamp: time.Now().UTC(),
+					Level:     "warn",
+					Category:  "sync",
+					Source:    "scmax_action",
+					Message:   "已通过 Server酱 Max 快捷操作禁用密钥",
+					Detail:    cleanID,
+				})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":      true,
+				"keyId":   cleanID,
+				"message": "已禁用目标上游密钥",
+			})
+
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"ok":      false,
+				"message": "unsupported action",
+			})
+		}
+	}
 }

@@ -166,7 +166,65 @@ export const UPSTREAM_TYPE_META: Record<
   new_api: { label: "New-API · One-API · Veloera", short: "New-API" },
   sub2api: { label: "Sub2API", short: "Sub2API" },
   cchp: { label: "CCH-Plus", short: "CCH-Plus" },
+  cch: { label: "Claude Code Hub (CCH)", short: "CCH" },
+  litellm: { label: "LiteLLM Proxy", short: "LiteLLM" },
+  crs: { label: "Claude Relay Service (CRS)", short: "CRS" },
 };
+
+export const BALANCE_STATUS_META: Record<
+  "unchecked" | "ok" | "unlimited" | "low" | "empty" | "unsupported" | "error",
+  {
+    label: string;
+    color: "success" | "accent" | "warning" | "danger" | "default";
+  }
+> = {
+  unchecked: { label: "未检测", color: "default" },
+  ok: { label: "充足", color: "success" },
+  unlimited: { label: "不限额", color: "accent" },
+  low: { label: "余额偏低", color: "warning" },
+  empty: { label: "已耗尽", color: "danger" },
+  unsupported: { label: "不支持", color: "default" },
+  error: { label: "查询失败", color: "danger" },
+};
+
+export function formatBalanceAmount(
+  amount?: number | null,
+  currency?: string | null,
+): string {
+  if (amount == null || !Number.isFinite(amount)) return "—";
+  const curr = (currency ?? "USD").toUpperCase();
+  switch (curr) {
+    case "USD":
+      return `$${amount.toFixed(Math.abs(amount) < 0.01 && amount !== 0 ? 4 : 2)}`;
+    case "CNY":
+    case "RMB":
+      return `¥${amount.toFixed(Math.abs(amount) < 0.01 && amount !== 0 ? 4 : 2)}`;
+    case "PTS":
+      return `${Math.round(amount).toLocaleString("zh-CN")} pts`;
+    case "TOKENS":
+      return `${formatCompactNumber(amount)} tokens`;
+    case "PCT":
+      return `${Number(amount.toFixed(1))}%`;
+    default:
+      return `${amount.toFixed(2)} ${curr}`;
+  }
+}
+
+export function formatTaipeiDateTime(iso?: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("zh-CN", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
 
 export const PROTOCOL_META: Record<
   Protocol,

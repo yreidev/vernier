@@ -37,7 +37,113 @@ const (
 	UpstreamTypeNewAPI   UpstreamType = "new_api"
 	UpstreamTypeSub2API  UpstreamType = "sub2api"
 	UpstreamTypeCCHP     UpstreamType = "cchp"
+	UpstreamTypeCCH      UpstreamType = "cch"
+	UpstreamTypeLiteLLM  UpstreamType = "litellm"
+	UpstreamTypeCRS      UpstreamType = "crs"
 )
+
+type BalanceStatus string
+
+const (
+	BalanceStatusUnchecked   BalanceStatus = ""
+	BalanceStatusOK          BalanceStatus = "ok"
+	BalanceStatusUnlimited   BalanceStatus = "unlimited"
+	BalanceStatusLow         BalanceStatus = "low"
+	BalanceStatusEmpty       BalanceStatus = "empty"
+	BalanceStatusUnsupported BalanceStatus = "unsupported"
+	BalanceStatusError       BalanceStatus = "error"
+)
+
+type BalanceWindow struct {
+	Name      string  `json:"name"`
+	Used      float64 `json:"used"`
+	Limit     float64 `json:"limit"`
+	Remaining float64 `json:"remaining"`
+	Unit      string  `json:"unit,omitempty"`
+	ResetAt   *int64  `json:"resetAt,omitempty"`
+}
+
+type BalanceSnapshot struct {
+	Status        BalanceStatus   `json:"status"`
+	Source        string          `json:"source,omitempty"`
+	Scope         string          `json:"scope,omitempty"` // "account" | "key"
+	Amount        *float64        `json:"amount,omitempty"`
+	Currency      string          `json:"currency,omitempty"`
+	Unlimited     bool            `json:"unlimited,omitempty"`
+	Used          *float64        `json:"used,omitempty"`
+	PlanName      string          `json:"planName,omitempty"`
+	Windows       []BalanceWindow `json:"windows,omitempty"`
+	Note          string          `json:"note,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	CheckedAt     *time.Time      `json:"checkedAt,omitempty"`
+	LastSuccessAt *time.Time      `json:"lastSuccessAt,omitempty"`
+}
+
+type CustomBalanceConfig struct {
+	Enabled       bool              `json:"enabled"`
+	URL           string            `json:"url,omitempty"`
+	Method        string            `json:"method,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	Body          string            `json:"body,omitempty"`
+	JSONPath      string            `json:"jsonPath,omitempty"`
+	UsedJSONPath  string            `json:"usedJsonPath,omitempty"`
+	LimitJSONPath string            `json:"limitJsonPath,omitempty"`
+	Divisor       float64           `json:"divisor,omitempty"`
+	Currency      string            `json:"currency,omitempty"`
+}
+
+type UpstreamBalanceConfig struct {
+	AutoCheckEnabled   bool                 `json:"autoCheckEnabled"`
+	IntervalMinutes    int                  `json:"intervalMinutes"`
+	LowThreshold       float64              `json:"lowThreshold"`
+	AutoDisableOnEmpty bool                 `json:"autoDisableOnEmpty"`
+	Custom             *CustomBalanceConfig `json:"custom,omitempty"`
+}
+
+func DefaultUpstreamBalanceConfig() UpstreamBalanceConfig {
+	return UpstreamBalanceConfig{
+		AutoCheckEnabled:   false,
+		IntervalMinutes:    60,
+		LowThreshold:       0,
+		AutoDisableOnEmpty: false,
+	}
+}
+
+type ServerChanMaxSettings struct {
+	Enabled                  bool       `json:"enabled"`
+	SendKeyPlain             string     `json:"-"`
+	HasSendKey               bool       `json:"hasSendKey"`
+	SendKeyHint              string     `json:"sendKeyHint"`
+	SendKeySource            string     `json:"sendKeySource"` // "db" | "env" | ""
+	ClearSendKey             bool       `json:"-"`
+	Endpoint                 string     `json:"endpoint"`
+	ResolvedEndpoint         string     `json:"resolvedEndpoint"`
+	Tags                     []string   `json:"tags"`
+	ConsoleURL               string     `json:"consoleUrl"`
+	ActionMotionEnabled      bool       `json:"actionMotionEnabled"`
+	RepeatCooldownMinutes    int        `json:"repeatCooldownMinutes"`
+	NotifyOnBalanceLow       bool       `json:"notifyOnBalanceLow"`
+	NotifyOnBalanceEmpty     bool       `json:"notifyOnBalanceEmpty"`
+	NotifyOnBalanceError     bool       `json:"notifyOnBalanceError"`
+	NotifyOnBalanceRecovered bool       `json:"notifyOnBalanceRecovered"`
+	LastPushAt               *time.Time `json:"lastPushAt,omitempty"`
+	LastPushID               string     `json:"lastPushId,omitempty"`
+	LastError                string     `json:"lastError,omitempty"`
+	UpdatedAt                time.Time  `json:"updatedAt"`
+}
+
+func DefaultServerChanMaxSettings() ServerChanMaxSettings {
+	return ServerChanMaxSettings{
+		Enabled:                  false,
+		Tags:                     []string{},
+		ActionMotionEnabled:      true,
+		RepeatCooldownMinutes:    360,
+		NotifyOnBalanceLow:       true,
+		NotifyOnBalanceEmpty:     true,
+		NotifyOnBalanceError:     false,
+		NotifyOnBalanceRecovered: true,
+	}
+}
 
 type UpstreamSyncConfig struct {
 	AutoSyncEnabled     bool       `json:"autoSyncEnabled"`
@@ -169,61 +275,65 @@ type GroupKeyBinding struct {
 }
 
 type Upstream struct {
-	ID                   string             `json:"id"`
-	Name                 string             `json:"name"`
-	Protocol             Protocol           `json:"protocol"`
-	BaseURL              string             `json:"base_url"`
-	ProxyURL             string             `json:"proxy_url"`
-	AuthHeader           string             `json:"auth_header"`
-	ExtraHeaders         map[string]string  `json:"extra_headers"`
-	CostMultiplier       float64            `json:"cost_multiplier"`
-	DefaultPriority      int                `json:"default_priority"`
-	DefaultWeight        int                `json:"default_weight"`
-	SupportedModels      []string           `json:"supported_models"`
-	ModelAliases         map[string]string  `json:"model_aliases"`
-	ProbeModel           string             `json:"probe_model"`
-	ParamOverrides       map[string]any     `json:"param_overrides"`
-	ParamDeletes         []string           `json:"param_deletes"`
-	HeaderOverrides      map[string]string  `json:"header_overrides"`
-	HeaderDeletes        []string           `json:"header_deletes"`
-	DisabledCapabilities []Capability       `json:"disabled_capabilities"`
-	UpstreamType         UpstreamType       `json:"upstream_type"`
-	MgmtUserID           string             `json:"mgmt_user_id"`
-	MgmtTokenPlain       string             `json:"-"`
-	MgmtTokenHint        string             `json:"mgmt_token_hint"`
-	ClearMgmtToken       bool               `json:"-"`
-	SyncConfig           UpstreamSyncConfig `json:"sync_config"`
-	Enabled              bool               `json:"enabled"`
-	Keys                 []UpstreamKey      `json:"keys,omitempty"`
-	CreatedAt            time.Time          `json:"created_at"`
-	UpdatedAt            time.Time          `json:"updated_at"`
+	ID                   string                `json:"id"`
+	Name                 string                `json:"name"`
+	Protocol             Protocol              `json:"protocol"`
+	BaseURL              string                `json:"base_url"`
+	ProxyURL             string                `json:"proxy_url"`
+	AuthHeader           string                `json:"auth_header"`
+	ExtraHeaders         map[string]string     `json:"extra_headers"`
+	CostMultiplier       float64               `json:"cost_multiplier"`
+	DefaultPriority      int                   `json:"default_priority"`
+	DefaultWeight        int                   `json:"default_weight"`
+	SupportedModels      []string              `json:"supported_models"`
+	ModelAliases         map[string]string     `json:"model_aliases"`
+	ProbeModel           string                `json:"probe_model"`
+	ParamOverrides       map[string]any        `json:"param_overrides"`
+	ParamDeletes         []string              `json:"param_deletes"`
+	HeaderOverrides      map[string]string     `json:"header_overrides"`
+	HeaderDeletes        []string              `json:"header_deletes"`
+	DisabledCapabilities []Capability          `json:"disabled_capabilities"`
+	UpstreamType         UpstreamType          `json:"upstream_type"`
+	MgmtUserID           string                `json:"mgmt_user_id"`
+	MgmtTokenPlain       string                `json:"-"`
+	MgmtTokenHint        string                `json:"mgmt_token_hint"`
+	ClearMgmtToken       bool                  `json:"-"`
+	SyncConfig           UpstreamSyncConfig    `json:"sync_config"`
+	BalanceConfig        UpstreamBalanceConfig `json:"balance_config"`
+	BalanceConfigSet     bool                  `json:"-"`
+	BalanceSnapshot      *BalanceSnapshot      `json:"balance_snapshot,omitempty"`
+	Enabled              bool                  `json:"enabled"`
+	Keys                 []UpstreamKey         `json:"keys,omitempty"`
+	CreatedAt            time.Time             `json:"created_at"`
+	UpdatedAt            time.Time             `json:"updated_at"`
 }
 
 type UpstreamKey struct {
-	ID                   string       `json:"id"`
-	UpstreamID           string       `json:"upstream_id"`
-	Name                 string       `json:"name"`
-	SecretPlain          string       `json:"-"`
-	SecretHint           string       `json:"secret_hint"`
-	MaxConcurrency       int          `json:"max_concurrency"`
-	RPMLimit             int          `json:"rpm_limit"`
-	TPMLimit             int          `json:"tpm_limit"`
-	PriorityOverride     *int         `json:"priority_override,omitempty"`
-	WeightOverride       *int         `json:"weight_override,omitempty"`
-	GroupMultiplier      float64      `json:"group_multiplier"`
-	ModelAllowlist       []string     `json:"model_allowlist"`
-	ModelSyncExclusions  []string     `json:"model_sync_exclusions"`
-	DisabledCapabilities []Capability `json:"disabled_capabilities"`
-	GroupIDs             []string     `json:"group_ids"`
-	GroupIDsSet          bool         `json:"-"`
-	UpstreamGroup        string       `json:"upstream_group"`
-	ManagedSource        string       `json:"managed_source"`
-	ManagedTokenID       int64        `json:"managed_token_id"`
-	RatioSource          string       `json:"ratio_source"`
-	RatioSyncedAt        *time.Time   `json:"ratio_synced_at,omitempty"`
-	Enabled              bool         `json:"enabled"`
-	CreatedAt            time.Time    `json:"created_at"`
-	UpdatedAt            time.Time    `json:"updated_at"`
+	ID                   string           `json:"id"`
+	UpstreamID           string           `json:"upstream_id"`
+	Name                 string           `json:"name"`
+	SecretPlain          string           `json:"-"`
+	SecretHint           string           `json:"secret_hint"`
+	MaxConcurrency       int              `json:"max_concurrency"`
+	RPMLimit             int              `json:"rpm_limit"`
+	TPMLimit             int              `json:"tpm_limit"`
+	PriorityOverride     *int             `json:"priority_override,omitempty"`
+	WeightOverride       *int             `json:"weight_override,omitempty"`
+	GroupMultiplier      float64          `json:"group_multiplier"`
+	ModelAllowlist       []string         `json:"model_allowlist"`
+	ModelSyncExclusions  []string         `json:"model_sync_exclusions"`
+	DisabledCapabilities []Capability     `json:"disabled_capabilities"`
+	GroupIDs             []string         `json:"group_ids"`
+	GroupIDsSet          bool             `json:"-"`
+	UpstreamGroup        string           `json:"upstream_group"`
+	ManagedSource        string           `json:"managed_source"`
+	ManagedTokenID       int64            `json:"managed_token_id"`
+	RatioSource          string           `json:"ratio_source"`
+	RatioSyncedAt        *time.Time       `json:"ratio_synced_at,omitempty"`
+	BalanceSnapshot      *BalanceSnapshot `json:"balance_snapshot,omitempty"`
+	Enabled              bool             `json:"enabled"`
+	CreatedAt            time.Time        `json:"created_at"`
+	UpdatedAt            time.Time        `json:"updated_at"`
 }
 
 // EffectiveKeyCostMultiplier computes the real supplier cost multiplier:

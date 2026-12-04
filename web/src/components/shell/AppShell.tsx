@@ -15,6 +15,7 @@ import {
   ArrowsRotateRight,
   Bars,
   Bell,
+  BellDot,
   BranchesRight,
   ChartAreaStacked,
   ChevronLeft,
@@ -35,6 +36,7 @@ import { useAuth } from "../../lib/auth";
 import { useLiveEvents } from "../../lib/live-events";
 import { VernierLogo } from "../common/VernierLogo";
 import { CommandPalette } from "./CommandPalette";
+import { NotificationSettingsDrawer } from "./NotificationSettingsDrawer";
 import { SystemEventsDrawer } from "./SystemEventsDrawer";
 import {
   AutoRollbackBanner,
@@ -227,6 +229,7 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [versionModal, setVersionModal] = useState<VersionModalKind>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -498,6 +501,19 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
                 isIconOnly
                 size="sm"
                 variant="ghost"
+                aria-label="告警推送设置"
+                onPress={() => setNotificationsOpen(true)}
+              >
+                <BellDot className="size-4" />
+              </Button>
+              <Tooltip.Content>Server酱 Max 告警推送</Tooltip.Content>
+            </Tooltip>
+
+            <Tooltip delay={300}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
                 aria-label="系统诊断事件"
                 onPress={() => setEventsOpen(true)}
               >
@@ -572,11 +588,21 @@ export function AppShell({ currentPath, onNavigate, children }: AppShellProps) {
         onToggleTheme={toggleTheme}
         onRefreshAll={() => void handleRefreshAll()}
         onOpenSystemEvents={() => setEventsOpen(true)}
+        onOpenNotifications={() => setNotificationsOpen(true)}
         onOpenVersionModal={() => setVersionModal("about")}
         theme={theme}
       />
 
-      <SystemEventsDrawer isOpen={eventsOpen} onOpenChange={setEventsOpen} />
+      <SystemEventsDrawer
+        isOpen={eventsOpen}
+        onOpenChange={setEventsOpen}
+        onOpenNotifications={() => setNotificationsOpen(true)}
+      />
+
+      <NotificationSettingsDrawer
+        isOpen={notificationsOpen}
+        onOpenChange={setNotificationsOpen}
+      />
 
       <VersionUpdateCenter
         manualModal={versionModal}

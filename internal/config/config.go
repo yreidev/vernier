@@ -51,6 +51,7 @@ type Config struct {
 	UpdateChannel         string `env:"UPDATE_CHANNEL"`
 	UpdateCheckEnabled    bool   `env:"UPDATE_CHECK_ENABLED" envDefault:"true"`
 	SafeMode              bool   `env:"VERNIER_SAFE_MODE" envDefault:"false"`
+	ServerChanSendKey     string `env:"SERVERCHAN_SENDKEY"`
 
 	// MasterKey is the resolved 32-byte AES-256 encryption key.
 	MasterKey []byte `env:"-"`
@@ -103,6 +104,7 @@ func LoadWithOptions(opts env.Options) (*Config, error) {
 	}
 	cfg.UpdateRepo = strings.TrimSpace(cfg.UpdateRepo)
 	cfg.UpdateMirrorURL = strings.TrimSpace(cfg.UpdateMirrorURL)
+	cfg.ServerChanSendKey = strings.TrimSpace(cfg.ServerChanSendKey)
 	cfg.UpdateMirrorPrefix = strings.TrimSpace(cfg.UpdateMirrorPrefix)
 	if cfg.UpdateMirrorURL == "" && cfg.UpdateMirrorPrefix != "" {
 		cfg.UpdateMirrorURL = cfg.UpdateMirrorPrefix

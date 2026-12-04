@@ -606,6 +606,7 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawE
 	res.Attempts = len(res.AttemptTrail)
 	res.TotalMs = time.Since(reqStart).Milliseconds()
 	res.Err = lastErr
+	backfillFailedRouteTarget(&res)
 
 	if !hadAnyCandidates {
 		res.StatusCode = http.StatusServiceUnavailable

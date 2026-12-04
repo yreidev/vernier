@@ -34,6 +34,39 @@ func (e ActiveSessionViewKind) Valid() bool {
 	}
 }
 
+// Defines values for BalanceStatus.
+const (
+	BalanceStatusEmpty       BalanceStatus = "empty"
+	BalanceStatusError       BalanceStatus = "error"
+	BalanceStatusLow         BalanceStatus = "low"
+	BalanceStatusOk          BalanceStatus = "ok"
+	BalanceStatusUnchecked   BalanceStatus = "unchecked"
+	BalanceStatusUnlimited   BalanceStatus = "unlimited"
+	BalanceStatusUnsupported BalanceStatus = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the BalanceStatus enum.
+func (e BalanceStatus) Valid() bool {
+	switch e {
+	case BalanceStatusEmpty:
+		return true
+	case BalanceStatusError:
+		return true
+	case BalanceStatusLow:
+		return true
+	case BalanceStatusOk:
+		return true
+	case BalanceStatusUnchecked:
+		return true
+	case BalanceStatusUnlimited:
+		return true
+	case BalanceStatusUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Capability.
 const (
 	JsonSchema  Capability = "json_schema"
@@ -195,19 +228,19 @@ func (e NewApiGroupPreviewItemAction) Valid() bool {
 
 // Defines values for NewApiSyncGroupSelectionBindMode.
 const (
-	AutoSameName NewApiSyncGroupSelectionBindMode = "auto_same_name"
-	None         NewApiSyncGroupSelectionBindMode = "none"
-	TargetGroup  NewApiSyncGroupSelectionBindMode = "target_group"
+	NewApiSyncGroupSelectionBindModeAutoSameName NewApiSyncGroupSelectionBindMode = "auto_same_name"
+	NewApiSyncGroupSelectionBindModeNone         NewApiSyncGroupSelectionBindMode = "none"
+	NewApiSyncGroupSelectionBindModeTargetGroup  NewApiSyncGroupSelectionBindMode = "target_group"
 )
 
 // Valid indicates whether the value is a known member of the NewApiSyncGroupSelectionBindMode enum.
 func (e NewApiSyncGroupSelectionBindMode) Valid() bool {
 	switch e {
-	case AutoSameName:
+	case NewApiSyncGroupSelectionBindModeAutoSameName:
 		return true
-	case None:
+	case NewApiSyncGroupSelectionBindModeNone:
 		return true
-	case TargetGroup:
+	case NewApiSyncGroupSelectionBindModeTargetGroup:
 		return true
 	default:
 		return false
@@ -370,21 +403,42 @@ func (e SelfUpdatePhase) Valid() bool {
 	}
 }
 
+// Defines values for ServerChanMaxSendKeySource.
+const (
+	ServerChanMaxSendKeySourceDb   ServerChanMaxSendKeySource = "db"
+	ServerChanMaxSendKeySourceEnv  ServerChanMaxSendKeySource = "env"
+	ServerChanMaxSendKeySourceNone ServerChanMaxSendKeySource = "none"
+)
+
+// Valid indicates whether the value is a known member of the ServerChanMaxSendKeySource enum.
+func (e ServerChanMaxSendKeySource) Valid() bool {
+	switch e {
+	case ServerChanMaxSendKeySourceDb:
+		return true
+	case ServerChanMaxSendKeySourceEnv:
+		return true
+	case ServerChanMaxSendKeySourceNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncKeyRatioResponseStatus.
 const (
-	NeedsGroupSelection SyncKeyRatioResponseStatus = "needs_group_selection"
-	Synced              SyncKeyRatioResponseStatus = "synced"
-	Unsupported         SyncKeyRatioResponseStatus = "unsupported"
+	SyncKeyRatioResponseStatusNeedsGroupSelection SyncKeyRatioResponseStatus = "needs_group_selection"
+	SyncKeyRatioResponseStatusSynced              SyncKeyRatioResponseStatus = "synced"
+	SyncKeyRatioResponseStatusUnsupported         SyncKeyRatioResponseStatus = "unsupported"
 )
 
 // Valid indicates whether the value is a known member of the SyncKeyRatioResponseStatus enum.
 func (e SyncKeyRatioResponseStatus) Valid() bool {
 	switch e {
-	case NeedsGroupSelection:
+	case SyncKeyRatioResponseStatusNeedsGroupSelection:
 		return true
-	case Synced:
+	case SyncKeyRatioResponseStatusSynced:
 		return true
-	case Unsupported:
+	case SyncKeyRatioResponseStatusUnsupported:
 		return true
 	default:
 		return false
@@ -466,7 +520,10 @@ func (e UpstreamKeysBatchRequestAction) Valid() bool {
 // Defines values for UpstreamType.
 const (
 	Auto     UpstreamType = "auto"
+	Cch      UpstreamType = "cch"
 	Cchp     UpstreamType = "cchp"
+	Crs      UpstreamType = "crs"
+	Litellm  UpstreamType = "litellm"
 	NewApi   UpstreamType = "new_api"
 	Standard UpstreamType = "standard"
 	Sub2api  UpstreamType = "sub2api"
@@ -477,7 +534,13 @@ func (e UpstreamType) Valid() bool {
 	switch e {
 	case Auto:
 		return true
+	case Cch:
+		return true
 	case Cchp:
+		return true
+	case Crs:
+		return true
+	case Litellm:
 		return true
 	case NewApi:
 		return true
@@ -542,6 +605,14 @@ type ActiveSessionView struct {
 // ActiveSessionViewKind defines model for ActiveSessionView.Kind.
 type ActiveSessionViewKind string
 
+// AllBalancesCheckResponse defines model for AllBalancesCheckResponse.
+type AllBalancesCheckResponse struct {
+	CheckedKeys      int                            `json:"checkedKeys"`
+	CheckedUpstreams int                            `json:"checkedUpstreams"`
+	Errors           int                            `json:"errors"`
+	Results          []UpstreamBalanceCheckResponse `json:"results"`
+}
+
 // ApiError defines model for ApiError.
 type ApiError struct {
 	Code    string  `json:"code"`
@@ -585,6 +656,36 @@ type AttemptRecord struct {
 type AuthStatusResponse struct {
 	Authenticated bool   `json:"authenticated"`
 	Version       string `json:"version"`
+}
+
+// BalanceSnapshot defines model for BalanceSnapshot.
+type BalanceSnapshot struct {
+	Amount        *float64         `json:"amount"`
+	CheckedAt     *time.Time       `json:"checkedAt"`
+	Currency      *string          `json:"currency,omitempty"`
+	Error         *string          `json:"error,omitempty"`
+	LastSuccessAt *time.Time       `json:"lastSuccessAt"`
+	Note          *string          `json:"note,omitempty"`
+	PlanName      *string          `json:"planName,omitempty"`
+	Scope         *string          `json:"scope,omitempty"`
+	Source        *string          `json:"source,omitempty"`
+	Status        BalanceStatus    `json:"status"`
+	Unlimited     *bool            `json:"unlimited,omitempty"`
+	Used          *float64         `json:"used"`
+	Windows       *[]BalanceWindow `json:"windows,omitempty"`
+}
+
+// BalanceStatus defines model for BalanceStatus.
+type BalanceStatus string
+
+// BalanceWindow defines model for BalanceWindow.
+type BalanceWindow struct {
+	Limit     float64 `json:"limit"`
+	Name      string  `json:"name"`
+	Remaining float64 `json:"remaining"`
+	ResetAt   *int64  `json:"resetAt"`
+	Unit      *string `json:"unit,omitempty"`
+	Used      float64 `json:"used"`
 }
 
 // CandidateScoreTrace defines model for CandidateScoreTrace.
@@ -673,6 +774,20 @@ type ClientKeyView struct {
 	TpmLimit             int        `json:"tpmLimit"`
 }
 
+// CustomBalanceConfig defines model for CustomBalanceConfig.
+type CustomBalanceConfig struct {
+	Body          *string            `json:"body,omitempty"`
+	Currency      *string            `json:"currency,omitempty"`
+	Divisor       *float64           `json:"divisor,omitempty"`
+	Enabled       *bool              `json:"enabled,omitempty"`
+	Headers       *map[string]string `json:"headers,omitempty"`
+	JsonPath      *string            `json:"jsonPath,omitempty"`
+	LimitJsonPath *string            `json:"limitJsonPath,omitempty"`
+	Method        *string            `json:"method,omitempty"`
+	Url           *string            `json:"url,omitempty"`
+	UsedJsonPath  *string            `json:"usedJsonPath,omitempty"`
+}
+
 // ErrorRuleAction defines model for ErrorRuleAction.
 type ErrorRuleAction string
 
@@ -750,6 +865,15 @@ type GroupUpstreamBindingInput struct {
 
 // HealthTier defines model for HealthTier.
 type HealthTier string
+
+// KeyBalanceCheckResponse defines model for KeyBalanceCheckResponse.
+type KeyBalanceCheckResponse struct {
+	AutoDisabled bool             `json:"autoDisabled"`
+	Key          *UpstreamKeyView `json:"key,omitempty"`
+	KeyId        string           `json:"keyId"`
+	KeyName      string           `json:"keyName"`
+	Snapshot     *BalanceSnapshot `json:"snapshot"`
+}
 
 // KeyHealthMatrixItem defines model for KeyHealthMatrixItem.
 type KeyHealthMatrixItem struct {
@@ -1159,6 +1283,53 @@ type SelfUpdateStatus struct {
 	UnsupportedReason     *string           `json:"unsupportedReason,omitempty"`
 }
 
+// ServerChanMaxSendKeySource defines model for ServerChanMaxSendKeySource.
+type ServerChanMaxSendKeySource string
+
+// ServerChanMaxSettingsUpdateRequest defines model for ServerChanMaxSettingsUpdateRequest.
+type ServerChanMaxSettingsUpdateRequest struct {
+	ActionBaseUrl     *string   `json:"actionBaseUrl,omitempty"`
+	BaseUrl           *string   `json:"baseUrl,omitempty"`
+	ClearSendKey      *bool     `json:"clearSendKey,omitempty"`
+	CooldownMinutes   int       `json:"cooldownMinutes"`
+	Enabled           bool      `json:"enabled"`
+	NotifyOnEmpty     bool      `json:"notifyOnEmpty"`
+	NotifyOnError     bool      `json:"notifyOnError"`
+	NotifyOnLow       bool      `json:"notifyOnLow"`
+	NotifyOnRecovered bool      `json:"notifyOnRecovered"`
+	SendKey           *string   `json:"sendKey,omitempty"`
+	Tags              *[]string `json:"tags,omitempty"`
+}
+
+// ServerChanMaxSettingsView defines model for ServerChanMaxSettingsView.
+type ServerChanMaxSettingsView struct {
+	ActionBaseUrl     string                     `json:"actionBaseUrl"`
+	BaseUrl           string                     `json:"baseUrl"`
+	CooldownMinutes   int                        `json:"cooldownMinutes"`
+	Enabled           bool                       `json:"enabled"`
+	HasSendKey        bool                       `json:"hasSendKey"`
+	LastError         *string                    `json:"lastError,omitempty"`
+	LastPushId        *string                    `json:"lastPushId,omitempty"`
+	LastPushedAt      *time.Time                 `json:"lastPushedAt"`
+	NotifyOnEmpty     bool                       `json:"notifyOnEmpty"`
+	NotifyOnError     bool                       `json:"notifyOnError"`
+	NotifyOnLow       bool                       `json:"notifyOnLow"`
+	NotifyOnRecovered bool                       `json:"notifyOnRecovered"`
+	SendKeyHint       string                     `json:"sendKeyHint"`
+	SendKeySource     ServerChanMaxSendKeySource `json:"sendKeySource"`
+	Tags              []string                   `json:"tags"`
+	Uid               string                     `json:"uid"`
+}
+
+// ServerChanMaxTestResponse defines model for ServerChanMaxTestResponse.
+type ServerChanMaxTestResponse struct {
+	Message   string `json:"message"`
+	MessageId string `json:"messageId"`
+	Ok        bool   `json:"ok"`
+	PushId    string `json:"pushId"`
+	RequestId string `json:"requestId"`
+}
+
 // SessionListResponse defines model for SessionListResponse.
 type SessionListResponse struct {
 	Items []ActiveSessionView `json:"items"`
@@ -1326,6 +1497,33 @@ type UpdatePreferencesRequest struct {
 	UpdateCheckEnabled *bool          `json:"updateCheckEnabled,omitempty"`
 }
 
+// UpstreamBalanceCheckResponse defines model for UpstreamBalanceCheckResponse.
+type UpstreamBalanceCheckResponse struct {
+	Keys         []KeyBalanceCheckResponse `json:"keys"`
+	Snapshot     *BalanceSnapshot          `json:"snapshot"`
+	Upstream     *UpstreamView             `json:"upstream,omitempty"`
+	UpstreamId   string                    `json:"upstreamId"`
+	UpstreamName string                    `json:"upstreamName"`
+}
+
+// UpstreamBalanceConfigInput defines model for UpstreamBalanceConfigInput.
+type UpstreamBalanceConfigInput struct {
+	AutoCheckEnabled   *bool                `json:"autoCheckEnabled,omitempty"`
+	AutoDisableOnEmpty *bool                `json:"autoDisableOnEmpty,omitempty"`
+	Custom             *CustomBalanceConfig `json:"custom"`
+	IntervalMinutes    *int                 `json:"intervalMinutes,omitempty"`
+	LowThreshold       *float64             `json:"lowThreshold,omitempty"`
+}
+
+// UpstreamBalanceConfigView defines model for UpstreamBalanceConfigView.
+type UpstreamBalanceConfigView struct {
+	AutoCheckEnabled   bool                 `json:"autoCheckEnabled"`
+	AutoDisableOnEmpty bool                 `json:"autoDisableOnEmpty"`
+	Custom             *CustomBalanceConfig `json:"custom"`
+	IntervalMinutes    int                  `json:"intervalMinutes"`
+	LowThreshold       float64              `json:"lowThreshold"`
+}
+
 // UpstreamCandidateGroup defines model for UpstreamCandidateGroup.
 type UpstreamCandidateGroup struct {
 	Description string  `json:"description"`
@@ -1379,13 +1577,14 @@ type UpstreamKeyUpdateRequest struct {
 
 // UpstreamKeyView defines model for UpstreamKeyView.
 type UpstreamKeyView struct {
-	ActiveInflight       int          `json:"activeInflight"`
-	BlockedModels        []string     `json:"blockedModels"`
-	CooldownRemainingSec int          `json:"cooldownRemainingSec"`
-	CreatedAt            time.Time    `json:"createdAt"`
-	CurrentRpm           *int         `json:"currentRpm,omitempty"`
-	CurrentTpm           *int         `json:"currentTpm,omitempty"`
-	DisabledCapabilities []Capability `json:"disabledCapabilities"`
+	ActiveInflight       int              `json:"activeInflight"`
+	BalanceSnapshot      *BalanceSnapshot `json:"balanceSnapshot"`
+	BlockedModels        []string         `json:"blockedModels"`
+	CooldownRemainingSec int              `json:"cooldownRemainingSec"`
+	CreatedAt            time.Time        `json:"createdAt"`
+	CurrentRpm           *int             `json:"currentRpm,omitempty"`
+	CurrentTpm           *int             `json:"currentTpm,omitempty"`
+	DisabledCapabilities []Capability     `json:"disabledCapabilities"`
 
 	// EffectiveCostMultiplier Computed supplier cost multiplier (upstream.costMultiplier * key.groupMultiplier)
 	EffectiveCostMultiplier float64  `json:"effectiveCostMultiplier"`
@@ -1467,9 +1666,10 @@ type UpstreamType string
 
 // UpstreamUpsertRequest defines model for UpstreamUpsertRequest.
 type UpstreamUpsertRequest struct {
-	AuthHeader     *string `json:"authHeader,omitempty"`
-	BaseUrl        string  `json:"baseUrl"`
-	ClearMgmtToken *bool   `json:"clearMgmtToken,omitempty"`
+	AuthHeader     *string                     `json:"authHeader,omitempty"`
+	BalanceConfig  *UpstreamBalanceConfigInput `json:"balanceConfig,omitempty"`
+	BaseUrl        string                      `json:"baseUrl"`
+	ClearMgmtToken *bool                       `json:"clearMgmtToken,omitempty"`
 
 	// CostMultiplier Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0), multiplied with each key's groupMultiplier
 	CostMultiplier       *float64           `json:"costMultiplier,omitempty"`
@@ -1498,8 +1698,10 @@ type UpstreamUpsertRequest struct {
 
 // UpstreamView defines model for UpstreamView.
 type UpstreamView struct {
-	AuthHeader string `json:"authHeader"`
-	BaseUrl    string `json:"baseUrl"`
+	AuthHeader      string                    `json:"authHeader"`
+	BalanceConfig   UpstreamBalanceConfigView `json:"balanceConfig"`
+	BalanceSnapshot *BalanceSnapshot          `json:"balanceSnapshot"`
+	BaseUrl         string                    `json:"baseUrl"`
 
 	// CostMultiplier Channel-level cost coefficient (e.g. recharge discount or exchange rate, default 1.0)
 	CostMultiplier       float64                `json:"costMultiplier"`
@@ -1609,6 +1811,9 @@ type SimulateRouteGroupJSONRequestBody = SimulateRouteRequest
 // UpsertModelPriceJSONRequestBody defines body for UpsertModelPrice for application/json ContentType.
 type UpsertModelPriceJSONRequestBody = ModelPriceUpsertRequest
 
+// UpdateServerChanMaxSettingsJSONRequestBody defines body for UpdateServerChanMaxSettings for application/json ContentType.
+type UpdateServerChanMaxSettingsJSONRequestBody = ServerChanMaxSettingsUpdateRequest
+
 // StartSystemUpdateJSONRequestBody defines body for StartSystemUpdate for application/json ContentType.
 type StartSystemUpdateJSONRequestBody = StartSystemUpdateRequest
 
@@ -1714,6 +1919,15 @@ type ServerInterface interface {
 	// (DELETE /model-prices/{priceId})
 	DeleteModelPrice(w http.ResponseWriter, r *http.Request, priceId string)
 
+	// (GET /notifications/serverchan-max)
+	GetServerChanMaxSettings(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /notifications/serverchan-max)
+	UpdateServerChanMaxSettings(w http.ResponseWriter, r *http.Request)
+
+	// (POST /notifications/serverchan-max/test)
+	TestServerChanMaxNotification(w http.ResponseWriter, r *http.Request)
+
 	// (GET /overview)
 	GetOverview(w http.ResponseWriter, r *http.Request, params GetOverviewParams)
 
@@ -1753,6 +1967,9 @@ type ServerInterface interface {
 	// (PUT /upstream-keys/{keyId})
 	UpdateUpstreamKey(w http.ResponseWriter, r *http.Request, keyId KeyId)
 
+	// (POST /upstream-keys/{keyId}/check-balance)
+	CheckUpstreamKeyBalance(w http.ResponseWriter, r *http.Request, keyId KeyId)
+
 	// (POST /upstream-keys/{keyId}/probe)
 	ProbeUpstreamKey(w http.ResponseWriter, r *http.Request, keyId KeyId)
 
@@ -1768,6 +1985,9 @@ type ServerInterface interface {
 	// (POST /upstreams)
 	CreateUpstream(w http.ResponseWriter, r *http.Request)
 
+	// (POST /upstreams/check-balances)
+	CheckAllUpstreamBalances(w http.ResponseWriter, r *http.Request)
+
 	// (POST /upstreams/fetch-models)
 	FetchModelsPreview(w http.ResponseWriter, r *http.Request)
 
@@ -1776,6 +1996,9 @@ type ServerInterface interface {
 
 	// (PUT /upstreams/{upstreamId})
 	UpdateUpstream(w http.ResponseWriter, r *http.Request, upstreamId UpstreamId)
+
+	// (POST /upstreams/{upstreamId}/check-balance)
+	CheckUpstreamBalance(w http.ResponseWriter, r *http.Request, upstreamId UpstreamId)
 
 	// (POST /upstreams/{upstreamId}/keys)
 	CreateUpstreamKey(w http.ResponseWriter, r *http.Request, upstreamId UpstreamId)
@@ -1901,6 +2124,21 @@ func (_ Unimplemented) DeleteModelPrice(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (GET /notifications/serverchan-max)
+func (_ Unimplemented) GetServerChanMaxSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PUT /notifications/serverchan-max)
+func (_ Unimplemented) UpdateServerChanMaxSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /notifications/serverchan-max/test)
+func (_ Unimplemented) TestServerChanMaxNotification(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /overview)
 func (_ Unimplemented) GetOverview(w http.ResponseWriter, r *http.Request, params GetOverviewParams) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -1971,6 +2209,11 @@ func (_ Unimplemented) UpdateUpstreamKey(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (POST /upstream-keys/{keyId}/check-balance)
+func (_ Unimplemented) CheckUpstreamKeyBalance(w http.ResponseWriter, r *http.Request, keyId KeyId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (POST /upstream-keys/{keyId}/probe)
 func (_ Unimplemented) ProbeUpstreamKey(w http.ResponseWriter, r *http.Request, keyId KeyId) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -1996,6 +2239,11 @@ func (_ Unimplemented) CreateUpstream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (POST /upstreams/check-balances)
+func (_ Unimplemented) CheckAllUpstreamBalances(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (POST /upstreams/fetch-models)
 func (_ Unimplemented) FetchModelsPreview(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2008,6 +2256,11 @@ func (_ Unimplemented) DeleteUpstream(w http.ResponseWriter, r *http.Request, up
 
 // (PUT /upstreams/{upstreamId})
 func (_ Unimplemented) UpdateUpstream(w http.ResponseWriter, r *http.Request, upstreamId UpstreamId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /upstreams/{upstreamId}/check-balance)
+func (_ Unimplemented) CheckUpstreamBalance(w http.ResponseWriter, r *http.Request, upstreamId UpstreamId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2609,6 +2862,48 @@ func (siw *ServerInterfaceWrapper) DeleteModelPrice(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetServerChanMaxSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetServerChanMaxSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetServerChanMaxSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateServerChanMaxSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateServerChanMaxSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateServerChanMaxSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestServerChanMaxNotification operation middleware
+func (siw *ServerInterfaceWrapper) TestServerChanMaxNotification(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestServerChanMaxNotification(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOverview operation middleware
 func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Request) {
 
@@ -2904,6 +3199,32 @@ func (siw *ServerInterfaceWrapper) UpdateUpstreamKey(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// CheckUpstreamKeyBalance operation middleware
+func (siw *ServerInterfaceWrapper) CheckUpstreamKeyBalance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "keyId" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "keyId", chi.URLParam(r, "keyId"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckUpstreamKeyBalance(w, r, keyId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ProbeUpstreamKey operation middleware
 func (siw *ServerInterfaceWrapper) ProbeUpstreamKey(w http.ResponseWriter, r *http.Request) {
 
@@ -3010,6 +3331,20 @@ func (siw *ServerInterfaceWrapper) CreateUpstream(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// CheckAllUpstreamBalances operation middleware
+func (siw *ServerInterfaceWrapper) CheckAllUpstreamBalances(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckAllUpstreamBalances(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // FetchModelsPreview operation middleware
 func (siw *ServerInterfaceWrapper) FetchModelsPreview(w http.ResponseWriter, r *http.Request) {
 
@@ -3067,6 +3402,32 @@ func (siw *ServerInterfaceWrapper) UpdateUpstream(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateUpstream(w, r, upstreamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckUpstreamBalance operation middleware
+func (siw *ServerInterfaceWrapper) CheckUpstreamBalance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "upstreamId" -------------
+	var upstreamId UpstreamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "upstreamId", chi.URLParam(r, "upstreamId"), &upstreamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "upstreamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckUpstreamBalance(w, r, upstreamId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3354,6 +3715,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/upstreams/{upstreamId}/sync-ratios", wrapper.SyncUpstreamAllRatios)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/upstreams/check-balances", wrapper.CheckAllUpstreamBalances)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/upstreams/{upstreamId}/check-balance", wrapper.CheckUpstreamBalance)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/upstreams/{upstreamId}/newapi/preview", wrapper.PreviewNewApiGroups)
 	})
 	r.Group(func(r chi.Router) {
@@ -3376,6 +3743,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/upstream-keys/{keyId}/sync-ratio", wrapper.SyncUpstreamKeyRatio)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/upstream-keys/{keyId}/check-balance", wrapper.CheckUpstreamKeyBalance)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/upstream-keys/{keyId}/probe", wrapper.ProbeUpstreamKey)
@@ -3427,6 +3797,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/system-events", wrapper.ListSystemEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/notifications/serverchan-max", wrapper.GetServerChanMaxSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/notifications/serverchan-max", wrapper.UpdateServerChanMaxSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/notifications/serverchan-max/test", wrapper.TestServerChanMaxNotification)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/error-rules", wrapper.ListErrorRules)
@@ -4009,6 +4388,112 @@ func (response DeleteModelPrice204Response) VisitDeleteModelPriceResponse(w http
 	return nil
 }
 
+type GetServerChanMaxSettingsRequestObject struct {
+}
+
+type GetServerChanMaxSettingsResponseObject interface {
+	VisitGetServerChanMaxSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetServerChanMaxSettings200JSONResponse ServerChanMaxSettingsView
+
+func (response GetServerChanMaxSettings200JSONResponse) VisitGetServerChanMaxSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateServerChanMaxSettingsRequestObject struct {
+	Body *UpdateServerChanMaxSettingsJSONRequestBody
+}
+
+type UpdateServerChanMaxSettingsResponseObject interface {
+	VisitUpdateServerChanMaxSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateServerChanMaxSettings200JSONResponse ServerChanMaxSettingsView
+
+func (response UpdateServerChanMaxSettings200JSONResponse) VisitUpdateServerChanMaxSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateServerChanMaxSettings400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response UpdateServerChanMaxSettings400JSONResponse) VisitUpdateServerChanMaxSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestServerChanMaxNotificationRequestObject struct {
+}
+
+type TestServerChanMaxNotificationResponseObject interface {
+	VisitTestServerChanMaxNotificationResponse(w http.ResponseWriter) error
+}
+
+type TestServerChanMaxNotification200JSONResponse ServerChanMaxTestResponse
+
+func (response TestServerChanMaxNotification200JSONResponse) VisitTestServerChanMaxNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestServerChanMaxNotification400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response TestServerChanMaxNotification400JSONResponse) VisitTestServerChanMaxNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestServerChanMaxNotification502JSONResponse ApiError
+
+func (response TestServerChanMaxNotification502JSONResponse) VisitTestServerChanMaxNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOverviewRequestObject struct {
 	Params GetOverviewParams
 }
@@ -4407,6 +4892,42 @@ func (response UpdateUpstreamKey404JSONResponse) VisitUpdateUpstreamKeyResponse(
 	return err
 }
 
+type CheckUpstreamKeyBalanceRequestObject struct {
+	KeyId KeyId `json:"keyId"`
+}
+
+type CheckUpstreamKeyBalanceResponseObject interface {
+	VisitCheckUpstreamKeyBalanceResponse(w http.ResponseWriter) error
+}
+
+type CheckUpstreamKeyBalance200JSONResponse KeyBalanceCheckResponse
+
+func (response CheckUpstreamKeyBalance200JSONResponse) VisitCheckUpstreamKeyBalanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpstreamKeyBalance404JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response CheckUpstreamKeyBalance404JSONResponse) VisitCheckUpstreamKeyBalanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ProbeUpstreamKeyRequestObject struct {
 	KeyId KeyId `json:"keyId"`
 	Body  *ProbeUpstreamKeyJSONRequestBody
@@ -4546,6 +5067,27 @@ func (response CreateUpstream400JSONResponse) VisitCreateUpstreamResponse(w http
 	return err
 }
 
+type CheckAllUpstreamBalancesRequestObject struct {
+}
+
+type CheckAllUpstreamBalancesResponseObject interface {
+	VisitCheckAllUpstreamBalancesResponse(w http.ResponseWriter) error
+}
+
+type CheckAllUpstreamBalances200JSONResponse AllBalancesCheckResponse
+
+func (response CheckAllUpstreamBalances200JSONResponse) VisitCheckAllUpstreamBalancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type FetchModelsPreviewRequestObject struct {
 	Body *FetchModelsPreviewJSONRequestBody
 }
@@ -4652,6 +5194,42 @@ func (response UpdateUpstream200JSONResponse) VisitUpdateUpstreamResponse(w http
 type UpdateUpstream404JSONResponse struct{ ErrorResponseJSONResponse }
 
 func (response UpdateUpstream404JSONResponse) VisitUpdateUpstreamResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpstreamBalanceRequestObject struct {
+	UpstreamId UpstreamId `json:"upstreamId"`
+}
+
+type CheckUpstreamBalanceResponseObject interface {
+	VisitCheckUpstreamBalanceResponse(w http.ResponseWriter) error
+}
+
+type CheckUpstreamBalance200JSONResponse UpstreamBalanceCheckResponse
+
+func (response CheckUpstreamBalance200JSONResponse) VisitCheckUpstreamBalanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpstreamBalance404JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response CheckUpstreamBalance404JSONResponse) VisitCheckUpstreamBalanceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
@@ -4940,6 +5518,15 @@ type StrictServerInterface interface {
 	// (DELETE /model-prices/{priceId})
 	DeleteModelPrice(ctx context.Context, request DeleteModelPriceRequestObject) (DeleteModelPriceResponseObject, error)
 
+	// (GET /notifications/serverchan-max)
+	GetServerChanMaxSettings(ctx context.Context, request GetServerChanMaxSettingsRequestObject) (GetServerChanMaxSettingsResponseObject, error)
+
+	// (PUT /notifications/serverchan-max)
+	UpdateServerChanMaxSettings(ctx context.Context, request UpdateServerChanMaxSettingsRequestObject) (UpdateServerChanMaxSettingsResponseObject, error)
+
+	// (POST /notifications/serverchan-max/test)
+	TestServerChanMaxNotification(ctx context.Context, request TestServerChanMaxNotificationRequestObject) (TestServerChanMaxNotificationResponseObject, error)
+
 	// (GET /overview)
 	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
 
@@ -4979,6 +5566,9 @@ type StrictServerInterface interface {
 	// (PUT /upstream-keys/{keyId})
 	UpdateUpstreamKey(ctx context.Context, request UpdateUpstreamKeyRequestObject) (UpdateUpstreamKeyResponseObject, error)
 
+	// (POST /upstream-keys/{keyId}/check-balance)
+	CheckUpstreamKeyBalance(ctx context.Context, request CheckUpstreamKeyBalanceRequestObject) (CheckUpstreamKeyBalanceResponseObject, error)
+
 	// (POST /upstream-keys/{keyId}/probe)
 	ProbeUpstreamKey(ctx context.Context, request ProbeUpstreamKeyRequestObject) (ProbeUpstreamKeyResponseObject, error)
 
@@ -4994,6 +5584,9 @@ type StrictServerInterface interface {
 	// (POST /upstreams)
 	CreateUpstream(ctx context.Context, request CreateUpstreamRequestObject) (CreateUpstreamResponseObject, error)
 
+	// (POST /upstreams/check-balances)
+	CheckAllUpstreamBalances(ctx context.Context, request CheckAllUpstreamBalancesRequestObject) (CheckAllUpstreamBalancesResponseObject, error)
+
 	// (POST /upstreams/fetch-models)
 	FetchModelsPreview(ctx context.Context, request FetchModelsPreviewRequestObject) (FetchModelsPreviewResponseObject, error)
 
@@ -5002,6 +5595,9 @@ type StrictServerInterface interface {
 
 	// (PUT /upstreams/{upstreamId})
 	UpdateUpstream(ctx context.Context, request UpdateUpstreamRequestObject) (UpdateUpstreamResponseObject, error)
+
+	// (POST /upstreams/{upstreamId}/check-balance)
+	CheckUpstreamBalance(ctx context.Context, request CheckUpstreamBalanceRequestObject) (CheckUpstreamBalanceResponseObject, error)
 
 	// (POST /upstreams/{upstreamId}/keys)
 	CreateUpstreamKey(ctx context.Context, request CreateUpstreamKeyRequestObject) (CreateUpstreamKeyResponseObject, error)
@@ -5648,6 +6244,85 @@ func (sh *strictHandler) DeleteModelPrice(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// GetServerChanMaxSettings operation middleware
+func (sh *strictHandler) GetServerChanMaxSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetServerChanMaxSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetServerChanMaxSettings(ctx, request.(GetServerChanMaxSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetServerChanMaxSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetServerChanMaxSettingsResponseObject); ok {
+		if err := validResponse.VisitGetServerChanMaxSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateServerChanMaxSettings operation middleware
+func (sh *strictHandler) UpdateServerChanMaxSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateServerChanMaxSettingsRequestObject
+
+	var body UpdateServerChanMaxSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateServerChanMaxSettings(ctx, request.(UpdateServerChanMaxSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateServerChanMaxSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateServerChanMaxSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateServerChanMaxSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestServerChanMaxNotification operation middleware
+func (sh *strictHandler) TestServerChanMaxNotification(w http.ResponseWriter, r *http.Request) {
+	var request TestServerChanMaxNotificationRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestServerChanMaxNotification(ctx, request.(TestServerChanMaxNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestServerChanMaxNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestServerChanMaxNotificationResponseObject); ok {
+		if err := validResponse.VisitTestServerChanMaxNotificationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetOverview operation middleware
 func (sh *strictHandler) GetOverview(w http.ResponseWriter, r *http.Request, params GetOverviewParams) {
 	var request GetOverviewRequestObject
@@ -6010,6 +6685,32 @@ func (sh *strictHandler) UpdateUpstreamKey(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// CheckUpstreamKeyBalance operation middleware
+func (sh *strictHandler) CheckUpstreamKeyBalance(w http.ResponseWriter, r *http.Request, keyId KeyId) {
+	var request CheckUpstreamKeyBalanceRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckUpstreamKeyBalance(ctx, request.(CheckUpstreamKeyBalanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckUpstreamKeyBalance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckUpstreamKeyBalanceResponseObject); ok {
+		if err := validResponse.VisitCheckUpstreamKeyBalanceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ProbeUpstreamKey operation middleware
 func (sh *strictHandler) ProbeUpstreamKey(w http.ResponseWriter, r *http.Request, keyId KeyId) {
 	var request ProbeUpstreamKeyRequestObject
@@ -6163,6 +6864,30 @@ func (sh *strictHandler) CreateUpstream(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// CheckAllUpstreamBalances operation middleware
+func (sh *strictHandler) CheckAllUpstreamBalances(w http.ResponseWriter, r *http.Request) {
+	var request CheckAllUpstreamBalancesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckAllUpstreamBalances(ctx, request.(CheckAllUpstreamBalancesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckAllUpstreamBalances")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckAllUpstreamBalancesResponseObject); ok {
+		if err := validResponse.VisitCheckAllUpstreamBalancesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // FetchModelsPreview operation middleware
 func (sh *strictHandler) FetchModelsPreview(w http.ResponseWriter, r *http.Request) {
 	var request FetchModelsPreviewRequestObject
@@ -6246,6 +6971,32 @@ func (sh *strictHandler) UpdateUpstream(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateUpstreamResponseObject); ok {
 		if err := validResponse.VisitUpdateUpstreamResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckUpstreamBalance operation middleware
+func (sh *strictHandler) CheckUpstreamBalance(w http.ResponseWriter, r *http.Request, upstreamId UpstreamId) {
+	var request CheckUpstreamBalanceRequestObject
+
+	request.UpstreamId = upstreamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CheckUpstreamBalance(ctx, request.(CheckUpstreamBalanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckUpstreamBalance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckUpstreamBalanceResponseObject); ok {
+		if err := validResponse.VisitCheckUpstreamBalanceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

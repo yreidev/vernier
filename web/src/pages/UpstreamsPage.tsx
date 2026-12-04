@@ -36,6 +36,7 @@ import {
   Server,
   Shield,
   TrashBin,
+  Wallet,
 } from "@gravity-ui/icons";
 import {
   apiClient,
@@ -78,6 +79,7 @@ import {
   HealthTierChip,
   ProtocolChip,
 } from "../components/domain/HealthTierChip";
+import { BalanceBadge } from "../components/domain/BalanceBadge";
 import { CapabilityToggleGroup } from "../components/domain/CapabilityToggleGroup";
 import { ErrorRulesDrawer } from "../components/domain/ErrorRulesDrawer";
 import { GroupMultiSelectField } from "../components/domain/GroupMultiSelectField";
@@ -97,6 +99,9 @@ const UPSTREAM_TYPE_OPTIONS: UpstreamType[] = [
   "new_api",
   "sub2api",
   "cchp",
+  "cch",
+  "litellm",
+  "crs",
 ];
 
 interface UpstreamFormState {
@@ -126,6 +131,20 @@ interface UpstreamFormState {
   excludeAutoGroup: boolean;
   autoCreateGroups: boolean;
   adoptExistingTokens: boolean;
+  balAutoCheckEnabled: boolean;
+  balIntervalMinutes: number;
+  balLowThreshold: number;
+  balAutoDisableOnEmpty: boolean;
+  balCustomEnabled: boolean;
+  balCustomUrl: string;
+  balCustomMethod: string;
+  balCustomHeadersJson: string;
+  balCustomBody: string;
+  balCustomJsonPath: string;
+  balCustomUsedJsonPath: string;
+  balCustomLimitJsonPath: string;
+  balCustomDivisor: number;
+  balCustomCurrency: string;
   enabled: boolean;
 }
 
@@ -156,6 +175,20 @@ const DEFAULT_UPSTREAM_FORM: UpstreamFormState = {
   excludeAutoGroup: true,
   autoCreateGroups: true,
   adoptExistingTokens: true,
+  balAutoCheckEnabled: false,
+  balIntervalMinutes: 60,
+  balLowThreshold: 5,
+  balAutoDisableOnEmpty: false,
+  balCustomEnabled: false,
+  balCustomUrl: "",
+  balCustomMethod: "GET",
+  balCustomHeadersJson: "{}",
+  balCustomBody: "",
+  balCustomJsonPath: "",
+  balCustomUsedJsonPath: "",
+  balCustomLimitJsonPath: "",
+  balCustomDivisor: 1,
+  balCustomCurrency: "USD",
   enabled: true,
 };
 
@@ -214,6 +247,9 @@ function safeParseHeaders(raw: string): Record<string, string> | undefined {
 function formatRatioSourceLabel(source?: string): string {
   if (!source) return "";
   if (source === "new_api") return "New-API 同步";
+  if (source === "cch") return "CCH 用量推导";
+  if (source === "cchp") return "CCHP 同步";
+  if (source === "sub2api") return "Sub2API 同步";
   if (source === "token_probe" || source === "auto" || source === "synced") return "自动探测";
   if (source === "manual") return "手动设定";
   return "已同步";
@@ -236,6 +272,7 @@ export function UpstreamsPage() {
   );
   const [upstreamFormError, setUpstreamFormError] = useState<string | null>(null);
   const [newApiSectionOpen, setNewApiSectionOpen] = useState(false);
+  const [balanceSectionOpen, setBalanceSectionOpen] = useState(false);
   const [advancedOverridesOpen, setAdvancedOverridesOpen] = useState(false);
 
   // Key Drawer state
@@ -401,6 +438,83 @@ export function UpstreamsPage() {
     },
     onError: (err) => {
       toast.danger("同步全部倍率失败", {
+        description: summarizeErrorText(err),
+      });
+    },
+  });
+
+  const checkAllBalancesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.POST("/upstreams/check-balances");
+      return unwrapData(res);
+    },
+    onSuccess: (res) => {
+      if (res.errors > 0) {
+        toast.warning(
+          `余额巡检完成：已检测 ${res.checkedUpstreams} 个渠道 / ${res.checkedKeys} 把密钥（${res.errors} 把异常）`,
+        );
+      } else {
+        toast.success(
+          `余额巡检完成：已更新 ${res.checkedUpstreams} 个渠道 / ${res.checkedKeys} 把密钥`,
+        );
+      }
+      refreshUpstreamsAndGroups();
+    },
+    onError: (err) => {
+      toast.danger("全部余额检测失败", {
+        description: summarizeErrorText(err),
+      });
+    },
+  });
+
+  const checkUpstreamBalanceMutation = useMutation({
+    mutationFn: async (upstreamId: string) => {
+      const res = await apiClient.POST("/upstreams/{upstreamId}/check-balance", {
+        params: { path: { upstreamId } },
+      });
+      return unwrapData(res);
+    },
+    onSuccess: (res) => {
+      const autoDisabledCount = res.keys.filter((k) => k.autoDisabled).length;
+      if (res.snapshot?.status === "error") {
+        toast.warning(`渠道「${res.upstreamName}」部分或全部余额查询异常`, {
+          description: res.snapshot.error || undefined,
+        });
+      } else {
+        toast.success(
+          `渠道「${res.upstreamName}」余额已更新${autoDisabledCount > 0 ? `（${autoDisabledCount} 把耗尽密钥已自动禁用）` : ""}`,
+        );
+      }
+      refreshUpstreamsAndGroups();
+    },
+    onError: (err) => {
+      toast.danger("检测渠道余额失败", {
+        description: summarizeErrorText(err),
+      });
+    },
+  });
+
+  const checkKeyBalanceMutation = useMutation({
+    mutationFn: async (keyId: string) => {
+      const res = await apiClient.POST("/upstream-keys/{keyId}/check-balance", {
+        params: { path: { keyId } },
+      });
+      return unwrapData(res);
+    },
+    onSuccess: (res) => {
+      if (res.autoDisabled) {
+        toast.warning(`密钥「${res.keyName}」余额耗尽，已按配置自动禁用`);
+      } else if (res.snapshot?.status === "error") {
+        toast.warning(`密钥「${res.keyName}」余额查询失败`, {
+          description: res.snapshot.error || undefined,
+        });
+      } else {
+        toast.success(`密钥「${res.keyName}」余额已刷新`);
+      }
+      refreshUpstreamsAndGroups();
+    },
+    onError: (err) => {
+      toast.danger("检测密钥余额失败", {
         description: summarizeErrorText(err),
       });
     },
@@ -601,12 +715,15 @@ export function UpstreamsPage() {
     setUpstreamBaselineJson(JSON.stringify(DEFAULT_UPSTREAM_FORM));
     setUpstreamFormError(null);
     setNewApiSectionOpen(false);
+    setBalanceSectionOpen(false);
     setAdvancedOverridesOpen(false);
     setUpstreamDrawerOpen(true);
   };
 
   const openEditUpstream = (item: UpstreamView) => {
     const uType = item.upstreamType ?? "auto";
+    const bc = item.balanceConfig;
+    const custom = bc?.custom ?? null;
     const nextForm: UpstreamFormState = {
       name: item.name,
       protocol: item.protocol,
@@ -634,6 +751,20 @@ export function UpstreamsPage() {
       excludeAutoGroup: item.syncConfig?.excludeAutoGroup ?? true,
       autoCreateGroups: item.syncConfig?.autoCreateGroups ?? true,
       adoptExistingTokens: item.syncConfig?.adoptExistingTokens ?? true,
+      balAutoCheckEnabled: bc?.autoCheckEnabled ?? false,
+      balIntervalMinutes: bc?.intervalMinutes ?? 60,
+      balLowThreshold: bc?.lowThreshold ?? 5,
+      balAutoDisableOnEmpty: bc?.autoDisableOnEmpty ?? false,
+      balCustomEnabled: Boolean(custom?.enabled),
+      balCustomUrl: custom?.url ?? "",
+      balCustomMethod: custom?.method ?? "GET",
+      balCustomHeadersJson: JSON.stringify(custom?.headers ?? {}, null, 2),
+      balCustomBody: custom?.body ?? "",
+      balCustomJsonPath: custom?.jsonPath ?? "",
+      balCustomUsedJsonPath: custom?.usedJsonPath ?? "",
+      balCustomLimitJsonPath: custom?.limitJsonPath ?? "",
+      balCustomDivisor: custom?.divisor && custom.divisor > 0 ? custom.divisor : 1,
+      balCustomCurrency: custom?.currency ?? "USD",
       enabled: item.enabled,
     };
     setEditingUpstream(item);
@@ -643,6 +774,11 @@ export function UpstreamsPage() {
       uType === "new_api" ||
         Boolean(item.hasMgmtToken) ||
         Boolean(item.syncConfig?.autoSyncEnabled),
+    );
+    setBalanceSectionOpen(
+      Boolean(bc?.autoCheckEnabled) ||
+        Boolean(bc?.autoDisableOnEmpty) ||
+        Boolean(custom?.enabled),
     );
     setAdvancedOverridesOpen(
       Object.keys(item.paramOverrides ?? {}).length > 0 ||
@@ -665,11 +801,15 @@ export function UpstreamsPage() {
     let modelAliases: Record<string, string>;
     let paramOverrides: Record<string, unknown>;
     let headerOverrides: Record<string, string>;
+    let balCustomHeaders: Record<string, string>;
     try {
       extraHeaders = parseJsonStringMap(upstreamForm.extraHeadersJson);
       modelAliases = parseJsonStringMap(upstreamForm.modelAliasesJson);
       paramOverrides = parseJsonObject(upstreamForm.paramOverridesJson);
       headerOverrides = parseJsonStringMap(upstreamForm.headerOverridesJson);
+      balCustomHeaders = upstreamForm.balCustomEnabled
+        ? parseJsonStringMap(upstreamForm.balCustomHeadersJson)
+        : {};
     } catch (e) {
       setUpstreamFormError(`JSON 解析错误：${(e as Error).message}`);
       return false;
@@ -703,6 +843,26 @@ export function UpstreamsPage() {
         excludeAutoGroup: upstreamForm.excludeAutoGroup,
         autoCreateGroups: upstreamForm.autoCreateGroups,
         adoptExistingTokens: upstreamForm.adoptExistingTokens,
+      },
+      balanceConfig: {
+        autoCheckEnabled: upstreamForm.balAutoCheckEnabled,
+        intervalMinutes: Math.min(1440, Math.max(5, upstreamForm.balIntervalMinutes)),
+        lowThreshold: Math.max(0, upstreamForm.balLowThreshold),
+        autoDisableOnEmpty: upstreamForm.balAutoDisableOnEmpty,
+        custom: upstreamForm.balCustomEnabled
+          ? {
+              enabled: true,
+              url: upstreamForm.balCustomUrl.trim(),
+              method: upstreamForm.balCustomMethod.trim() || "GET",
+              headers: balCustomHeaders,
+              body: upstreamForm.balCustomBody,
+              jsonPath: upstreamForm.balCustomJsonPath.trim() || undefined,
+              usedJsonPath: upstreamForm.balCustomUsedJsonPath.trim() || undefined,
+              limitJsonPath: upstreamForm.balCustomLimitJsonPath.trim() || undefined,
+              divisor: upstreamForm.balCustomDivisor > 0 ? upstreamForm.balCustomDivisor : 1,
+              currency: upstreamForm.balCustomCurrency.trim() || "USD",
+            }
+          : { enabled: false },
       },
       enabled: upstreamForm.enabled,
     };
@@ -998,6 +1158,25 @@ export function UpstreamsPage() {
         );
       },
     }),
+    keyColumnHelper.accessor("balanceSnapshot", {
+      header: "余额",
+      enableSorting: false,
+      cell: (info) => {
+        const row = info.row.original;
+        return (
+          <BalanceBadge
+            compact
+            snapshot={row.balanceSnapshot}
+            targetName={row.name}
+            isChecking={
+              checkKeyBalanceMutation.isPending &&
+              checkKeyBalanceMutation.variables === row.id
+            }
+            onRefresh={() => checkKeyBalanceMutation.mutate(row.id)}
+          />
+        );
+      },
+    }),
     keyColumnHelper.accessor("groupIds", {
       header: "所属分组",
       enableSorting: false,
@@ -1274,6 +1453,14 @@ export function UpstreamsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            isPending={checkAllBalancesMutation.isPending}
+            onPress={() => checkAllBalancesMutation.mutate()}
+          >
+            <Wallet className="size-4" />
+            全部检测余额
+          </Button>
           <Button variant="secondary" onPress={() => setErrorRulesOpen(true)}>
             <Shield className="size-4" />
             错误治理规则
@@ -1435,6 +1622,15 @@ export function UpstreamsPage() {
                         <Chip size="sm" variant="soft" color="default" className="tabular-nums">
                           {(upstream.supportedModels ?? []).length} 模型
                         </Chip>
+                        <BalanceBadge
+                          snapshot={upstream.balanceSnapshot}
+                          targetName={upstream.name}
+                          isChecking={
+                            checkUpstreamBalanceMutation.isPending &&
+                            checkUpstreamBalanceMutation.variables === upstream.id
+                          }
+                          onRefresh={() => checkUpstreamBalanceMutation.mutate(upstream.id)}
+                        />
                         {upstream.syncConfig?.autoSyncEnabled && (
                           <Chip size="sm" variant="soft" color="success">
                             定时同步已开启
@@ -1991,6 +2187,298 @@ export function UpstreamsPage() {
                         </NumberField.Group>
                       </NumberField>
                     </div>
+                  </div>
+                </Disclosure.Content>
+              </Disclosure>
+
+              <Disclosure
+                isExpanded={balanceSectionOpen}
+                onExpandedChange={setBalanceSectionOpen}
+                className="rounded-2xl border border-border/80 bg-surface-secondary/40 px-4 py-3"
+              >
+                <Disclosure.Heading>
+                  <Disclosure.Trigger className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-foreground">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span>余额检测与自动告警（可选）</span>
+                      {upstreamForm.balAutoCheckEnabled && (
+                        <Chip size="sm" variant="soft" color="accent">
+                          每 {upstreamForm.balIntervalMinutes}m 自动巡检
+                        </Chip>
+                      )}
+                      {upstreamForm.balCustomEnabled && (
+                        <Chip size="sm" variant="soft" color="success">
+                          自定义 HTTP 适配
+                        </Chip>
+                      )}
+                    </span>
+                    <Disclosure.Indicator />
+                  </Disclosure.Trigger>
+                </Disclosure.Heading>
+                <Disclosure.Content>
+                  <div className="mt-3 flex flex-col gap-3.5 border-t border-border/60 pt-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Switch
+                        size="sm"
+                        isSelected={upstreamForm.balAutoCheckEnabled}
+                        onChange={(balAutoCheckEnabled) =>
+                          setUpstreamForm((p) => ({ ...p, balAutoCheckEnabled }))
+                        }
+                      >
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Switch.Content>
+                          <Label className="text-xs">启用定时余额巡检</Label>
+                          <Description className="text-xs">
+                            按周期自动刷新渠道与密钥余额并触发告警规则
+                          </Description>
+                        </Switch.Content>
+                      </Switch>
+
+                      <NumberField
+                        fullWidth
+                        minValue={5}
+                        maxValue={1440}
+                        step={5}
+                        isDisabled={!upstreamForm.balAutoCheckEnabled}
+                        value={upstreamForm.balIntervalMinutes}
+                        onChange={(v) =>
+                          setUpstreamForm((p) => ({
+                            ...p,
+                            balIntervalMinutes: v ?? 60,
+                          }))
+                        }
+                      >
+                        <Label className="text-xs">巡检周期（分钟）</Label>
+                        <NumberField.Group>
+                          <NumberField.DecrementButton />
+                          <NumberField.Input />
+                          <NumberField.IncrementButton />
+                        </NumberField.Group>
+                      </NumberField>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <NumberField
+                        fullWidth
+                        minValue={0}
+                        step={1}
+                        formatOptions={{ maximumFractionDigits: 2 }}
+                        value={upstreamForm.balLowThreshold}
+                        onChange={(v) =>
+                          setUpstreamForm((p) => ({
+                            ...p,
+                            balLowThreshold: v != null && v >= 0 ? v : 5,
+                          }))
+                        }
+                      >
+                        <Label className="text-xs">低余额告警阈值（原币种）</Label>
+                        <NumberField.Group>
+                          <NumberField.DecrementButton />
+                          <NumberField.Input />
+                          <NumberField.IncrementButton />
+                        </NumberField.Group>
+                      </NumberField>
+
+                      <Switch
+                        size="sm"
+                        isSelected={upstreamForm.balAutoDisableOnEmpty}
+                        onChange={(balAutoDisableOnEmpty) =>
+                          setUpstreamForm((p) => ({ ...p, balAutoDisableOnEmpty }))
+                        }
+                      >
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        <Switch.Content>
+                          <Label className="text-xs">耗尽自动禁用密钥</Label>
+                          <Description className="text-xs">
+                            仅在确认有限额度 &le; 0 时自动禁用，不限额或接口报错绝不会误禁
+                          </Description>
+                        </Switch.Content>
+                      </Switch>
+                    </div>
+
+                    <Switch
+                      size="sm"
+                      isSelected={upstreamForm.balCustomEnabled}
+                      onChange={(balCustomEnabled) =>
+                        setUpstreamForm((p) => ({ ...p, balCustomEnabled }))
+                      }
+                    >
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                      <Switch.Content>
+                        <Label className="text-xs">启用自定义 HTTP 余额适配器</Label>
+                        <Description className="text-xs">
+                          针对非标站点或自有中转（支持 {"{{apiKey}}"} 与 {"{{baseUrl}}"} 占位符）
+                        </Description>
+                      </Switch.Content>
+                    </Switch>
+
+                    {upstreamForm.balCustomEnabled && (
+                      <div className="space-y-3 rounded-xl border border-border/60 bg-background/60 p-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <Select
+                            fullWidth
+                            value={upstreamForm.balCustomMethod}
+                            onChange={(v) =>
+                              setUpstreamForm((p) => ({
+                                ...p,
+                                balCustomMethod: v ? String(v) : "GET",
+                              }))
+                            }
+                          >
+                            <Label className="text-xs">HTTP 方法</Label>
+                            <Select.Trigger>
+                              <Select.Value />
+                              <Select.Indicator />
+                            </Select.Trigger>
+                            <Select.Popover>
+                              <ListBox>
+                                <ListBox.Item id="GET" textValue="GET">
+                                  GET
+                                  <ListBox.ItemIndicator />
+                                </ListBox.Item>
+                                <ListBox.Item id="POST" textValue="POST">
+                                  POST
+                                  <ListBox.ItemIndicator />
+                                </ListBox.Item>
+                              </ListBox>
+                            </Select.Popover>
+                          </Select>
+
+                          <TextField
+                            fullWidth
+                            className="sm:col-span-2"
+                            value={upstreamForm.balCustomUrl}
+                            onChange={(balCustomUrl) =>
+                              setUpstreamForm((p) => ({ ...p, balCustomUrl }))
+                            }
+                          >
+                            <Label className="text-xs">查询 URL</Label>
+                            <Input
+                              placeholder="https://example.com/api/balance?key={{apiKey}}"
+                              className="font-mono text-xs"
+                            />
+                          </TextField>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <TextField
+                            fullWidth
+                            value={upstreamForm.balCustomJsonPath}
+                            onChange={(balCustomJsonPath) =>
+                              setUpstreamForm((p) => ({ ...p, balCustomJsonPath }))
+                            }
+                          >
+                            <Label className="text-xs">余额 JSONPath</Label>
+                            <Input
+                              placeholder="data.remaining"
+                              className="font-mono text-xs"
+                            />
+                          </TextField>
+
+                          <NumberField
+                            fullWidth
+                            minValue={0.0001}
+                            step={1}
+                            formatOptions={{ maximumFractionDigits: 4 }}
+                            value={upstreamForm.balCustomDivisor}
+                            onChange={(v) =>
+                              setUpstreamForm((p) => ({
+                                ...p,
+                                balCustomDivisor: v && v > 0 ? v : 1,
+                              }))
+                            }
+                          >
+                            <Label className="text-xs">换算除数</Label>
+                            <NumberField.Group>
+                              <NumberField.DecrementButton />
+                              <NumberField.Input />
+                              <NumberField.IncrementButton />
+                            </NumberField.Group>
+                          </NumberField>
+
+                          <TextField
+                            fullWidth
+                            value={upstreamForm.balCustomCurrency}
+                            onChange={(balCustomCurrency) =>
+                              setUpstreamForm((p) => ({ ...p, balCustomCurrency }))
+                            }
+                          >
+                            <Label className="text-xs">显示币种 / 单位</Label>
+                            <Input placeholder="USD / CNY / PTS" className="font-mono text-xs" />
+                          </TextField>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <TextField
+                            fullWidth
+                            value={upstreamForm.balCustomLimitJsonPath}
+                            onChange={(balCustomLimitJsonPath) =>
+                              setUpstreamForm((p) => ({
+                                ...p,
+                                balCustomLimitJsonPath,
+                              }))
+                            }
+                          >
+                            <Label className="text-xs">总额度路径（可选，无直接余量时用）</Label>
+                            <Input
+                              placeholder="data.limit"
+                              className="font-mono text-xs"
+                            />
+                          </TextField>
+
+                          <TextField
+                            fullWidth
+                            value={upstreamForm.balCustomUsedJsonPath}
+                            onChange={(balCustomUsedJsonPath) =>
+                              setUpstreamForm((p) => ({ ...p, balCustomUsedJsonPath }))
+                            }
+                          >
+                            <Label className="text-xs">已用路径（可选）</Label>
+                            <Input
+                              placeholder="data.used"
+                              className="font-mono text-xs"
+                            />
+                          </TextField>
+                        </div>
+
+                        <TextField
+                          fullWidth
+                          value={upstreamForm.balCustomHeadersJson}
+                          onChange={(balCustomHeadersJson) =>
+                            setUpstreamForm((p) => ({ ...p, balCustomHeadersJson }))
+                          }
+                        >
+                          <Label className="text-xs">请求头 JSON</Label>
+                          <TextArea
+                            rows={2}
+                            placeholder='{"Authorization": "Bearer {{apiKey}}"}'
+                            className="font-mono text-xs"
+                          />
+                        </TextField>
+
+                        {upstreamForm.balCustomMethod === "POST" && (
+                          <TextField
+                            fullWidth
+                            value={upstreamForm.balCustomBody}
+                            onChange={(balCustomBody) =>
+                              setUpstreamForm((p) => ({ ...p, balCustomBody }))
+                            }
+                          >
+                            <Label className="text-xs">POST 请求体</Label>
+                            <TextArea
+                              rows={2}
+                              placeholder='{"key": "{{apiKey}}"}'
+                              className="font-mono text-xs"
+                            />
+                          </TextField>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </Disclosure.Content>
               </Disclosure>

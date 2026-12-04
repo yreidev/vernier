@@ -37,11 +37,13 @@ function getLevelMeta(level: SystemEventView["level"]): {
 export interface SystemEventsDrawerProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
+  onOpenNotifications?: () => void;
 }
 
 export function SystemEventsDrawer({
   isOpen,
   onOpenChange,
+  onOpenNotifications,
 }: SystemEventsDrawerProps) {
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
 
@@ -93,15 +95,30 @@ export function SystemEventsDrawer({
                   查看控制面后台探活、New-API 定时同步与集群降级诊断日志
                 </p>
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                isPending={eventsQuery.isFetching}
-                onPress={() => void eventsQuery.refetch()}
-              >
-                <ArrowsRotateRight className="size-3.5" />
-                刷新
-              </Button>
+              <div className="flex items-center gap-2">
+                {onOpenNotifications && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      onOpenChange(false);
+                      onOpenNotifications();
+                    }}
+                  >
+                    <Bell className="size-3.5" />
+                    告警推送设置
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isPending={eventsQuery.isFetching}
+                  onPress={() => void eventsQuery.refetch()}
+                >
+                  <ArrowsRotateRight className="size-3.5" />
+                  刷新
+                </Button>
+              </div>
             </div>
           </Drawer.Header>
 

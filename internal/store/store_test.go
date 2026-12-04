@@ -1801,3 +1801,132 @@ func TestMigration004_TwoFactorCostMultiplierAndPreserveExistingData(t *testing.
 		t.Fatalf("re-apply Up(4): %v", err)
 	}
 }
+
+func TestMigration005_BalanceColumnsAppSettingsAndSCMaxEncryption(t *testing.T) {
+	ctx := context.Background()
+	st := openMemoryStore(t)
+	defer func() { _ = st.Close() }()
+
+	up, err := st.CreateUpstream(ctx, &domain.Upstream{
+		Name:         "scmax-up",
+		Protocol:     domain.ProtocolOpenAIResponses,
+		UpstreamType: domain.UpstreamTypeCCH,
+		BaseURL:      "https://cch.example.com",
+		BalanceConfig: domain.UpstreamBalanceConfig{
+			AutoCheckEnabled:   true,
+			IntervalMinutes:    30,
+			LowThreshold:       10.0,
+			AutoDisableOnEmpty: false,
+		},
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateUpstream: %v", err)
+	}
+	uk, err := st.CreateUpstreamKey(ctx, &domain.UpstreamKey{
+		UpstreamID:  up.ID,
+		Name:        "cc2-main",
+		SecretPlain: "sk-cc2-secret-1234",
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("CreateUpstreamKey: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	amt := 12.34
+	if err := st.UpdateUpstreamBalanceSnapshot(ctx, up.ID, &domain.BalanceSnapshot{
+		Status:        domain.BalanceStatusOK,
+		Source:        "cch",
+		Amount:        &amt,
+		Currency:      "USD",
+		CheckedAt:     &now,
+		LastSuccessAt: &now,
+	}); err != nil {
+		t.Fatalf("UpdateUpstreamBalanceSnapshot: %v", err)
+	}
+	if err := st.UpdateUpstreamKeyBalanceSnapshot(ctx, uk.ID, &domain.BalanceSnapshot{
+		Status:        domain.BalanceStatusOK,
+		Source:        "cch",
+		Amount:        &amt,
+		Currency:      "USD",
+		CheckedAt:     &now,
+		LastSuccessAt: &now,
+	}); err != nil {
+		t.Fatalf("UpdateUpstreamKeyBalanceSnapshot: %v", err)
+	}
+
+	// Normal UpdateUpstream / UpdateUpstreamKey (with BalanceConfigSet=false) must preserve snapshots & config.
+	if _, err := st.UpdateUpstream(ctx, &domain.Upstream{
+		ID:       up.ID,
+		Name:     "scmax-up",
+		Protocol: domain.ProtocolOpenAIResponses,
+		BaseURL:  "https://cch.example.com",
+		Enabled:  true,
+	}); err != nil {
+		t.Fatalf("UpdateUpstream preserve check: %v", err)
+	}
+	if _, err := st.UpdateUpstreamKey(ctx, &domain.UpstreamKey{
+		ID:      uk.ID,
+		Name:    "cc2-main",
+		Enabled: true,
+	}); err != nil {
+		t.Fatalf("UpdateUpstreamKey preserve check: %v", err)
+	}
+
+	loadedUp, err := st.GetUpstream(ctx, up.ID)
+	if err != nil {
+		t.Fatalf("GetUpstream: %v", err)
+	}
+	if !loadedUp.BalanceConfig.AutoCheckEnabled || loadedUp.BalanceConfig.IntervalMinutes != 30 {
+		t.Fatalf("expected preserved balanceConfig, got %+v", loadedUp.BalanceConfig)
+	}
+	if loadedUp.BalanceSnapshot == nil || loadedUp.BalanceSnapshot.Amount == nil || *loadedUp.BalanceSnapshot.Amount != 12.34 {
+		t.Fatalf("expected preserved upstream balance snapshot, got %+v", loadedUp.BalanceSnapshot)
+	}
+	if len(loadedUp.Keys) != 1 || loadedUp.Keys[0].BalanceSnapshot == nil || *loadedUp.Keys[0].BalanceSnapshot.Amount != 12.34 {
+		t.Fatalf("expected preserved key balance snapshot, got %+v", loadedUp.Keys)
+	}
+	if loadedUp.Keys[0].SecretPlain != "sk-cc2-secret-1234" {
+		t.Fatalf("expected secret preserved")
+	}
+
+	// SCMax env fallback -> DB encrypted save -> delivery state -> clear key fallback.
+	scDefault, err := st.GetServerChanMaxSettings(ctx, "scx-777-EnvFallbackKey123456")
+	if err != nil {
+		t.Fatalf("GetServerChanMaxSettings env fallback: %v", err)
+	}
+	if !scDefault.HasSendKey || scDefault.SendKeySource != "env" || scDefault.ResolvedEndpoint != "https://777.max.ft07.com" {
+		t.Fatalf("unexpected env fallback settings: %+v", scDefault)
+	}
+
+	saved, err := st.SaveServerChanMaxSettings(ctx, &domain.ServerChanMaxSettings{
+		Enabled:                  true,
+		SendKeyPlain:             "scx-888-DbEncryptedKey123456",
+		Tags:                     []string{"生产", "Vernier"},
+		ConsoleURL:               "https://vernier.example.com",
+		ActionMotionEnabled:      true,
+		RepeatCooldownMinutes:    120,
+		NotifyOnBalanceLow:       true,
+		NotifyOnBalanceEmpty:     true,
+		NotifyOnBalanceError:     true,
+		NotifyOnBalanceRecovered: true,
+	})
+	if err != nil {
+		t.Fatalf("SaveServerChanMaxSettings: %v", err)
+	}
+	if !saved.HasSendKey || saved.SendKeySource != "db" || saved.ResolvedEndpoint != "https://888.max.ft07.com" {
+		t.Fatalf("unexpected saved SCMax settings: %+v", saved)
+	}
+
+	if err := st.UpdateServerChanMaxDeliveryState(ctx, "push_99", now, ""); err != nil {
+		t.Fatalf("UpdateServerChanMaxDeliveryState: %v", err)
+	}
+	reloadedSC, err := st.GetServerChanMaxSettings(ctx, "")
+	if err != nil {
+		t.Fatalf("GetServerChanMaxSettings reload: %v", err)
+	}
+	if reloadedSC.LastPushID != "push_99" || reloadedSC.SendKeyPlain != "scx-888-DbEncryptedKey123456" {
+		t.Fatalf("expected encrypted DB key & push state preserved: %+v", reloadedSC)
+	}
+}

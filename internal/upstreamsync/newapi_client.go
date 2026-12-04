@@ -3,6 +3,7 @@ package upstreamsync
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/yreidev/vernier/internal/domain"
+	"github.com/yreidev/vernier/internal/notify"
 
 	"github.com/google/uuid"
 	"github.com/imroc/req/v3"
@@ -51,6 +53,10 @@ type Store interface {
 	ReplaceKeyGroups(ctx context.Context, keyID string, groupIDs []string) error
 	UpdateUpstreamMgmtAuthAndSync(ctx context.Context, upstreamID string, mgmtUserID string, mgmtTokenPlain string, syncCfg *domain.UpstreamSyncConfig) (*domain.Upstream, error)
 	UpdateUpstreamKeyRatio(ctx context.Context, keyID string, multiplier float64, upstreamGroup string, ratioSource string, syncedAt time.Time) (*domain.UpstreamKey, error)
+
+	UpdateUpstreamBalanceSnapshot(ctx context.Context, upstreamID string, snap *domain.BalanceSnapshot) error
+	UpdateUpstreamKeyBalanceSnapshot(ctx context.Context, keyID string, snap *domain.BalanceSnapshot) error
+	SetUpstreamKeyEnabled(ctx context.Context, keyID string, enabled bool) error
 }
 
 // Option customizes a Service instance.
@@ -77,23 +83,35 @@ func WithNowFn(fn func() time.Time) Option {
 // Service coordinates model catalog discovery, multi-platform ratio probing,
 // and New-API / Veloera / One-API managed group synchronization.
 type Service struct {
-	store   Store
-	routing domain.RoutingProvider
-	timeout time.Duration
-	nowFn   func() time.Time
+	store            Store
+	routing          domain.RoutingProvider
+	timeout          time.Duration
+	nowFn            func() time.Time
+	eventSink        func(domain.SystemEvent)
+	balanceAlertSink func(context.Context, []notify.BalanceAlertEvent)
 
-	mu      sync.RWMutex
-	clients map[string]*req.Client
+	mu                sync.RWMutex
+	clients           map[string]*req.Client
+	noRedirectClients map[string]*req.Client
+
+	balanceMu       sync.Mutex
+	balancePacing   time.Duration
+	cchSessions     map[string]*cchSessionEntry
+	balanceInflight map[string]*balanceFlightCall
 }
 
 // NewService constructs an upstream sync service decoupled via Store and RoutingProvider ports.
 func NewService(store Store, routing domain.RoutingProvider, opts ...Option) *Service {
 	s := &Service{
-		store:   store,
-		routing: routing,
-		timeout: DefaultHTTPTimeout,
-		nowFn:   time.Now,
-		clients: make(map[string]*req.Client),
+		store:             store,
+		routing:           routing,
+		timeout:           DefaultHTTPTimeout,
+		nowFn:             time.Now,
+		clients:           make(map[string]*req.Client),
+		noRedirectClients: make(map[string]*req.Client),
+		balancePacing:     DefaultBalancePacing,
+		cchSessions:       make(map[string]*cchSessionEntry),
+		balanceInflight:   make(map[string]*balanceFlightCall),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -117,6 +135,14 @@ func (s *Service) reloadRouting(ctx context.Context) {
 }
 
 func (s *Service) getHTTPClient(proxyURL string) (*req.Client, error) {
+	return s.getHTTPClientWithRedirect(proxyURL, true)
+}
+
+func (s *Service) getNoRedirectHTTPClient(proxyURL string) (*req.Client, error) {
+	return s.getHTTPClientWithRedirect(proxyURL, false)
+}
+
+func (s *Service) getHTTPClientWithRedirect(proxyURL string, followRedirects bool) (*req.Client, error) {
 	proxyKey := strings.TrimSpace(proxyURL)
 	if proxyKey != "" {
 		u, err := url.Parse(proxyKey)
@@ -126,7 +152,11 @@ func (s *Service) getHTTPClient(proxyURL string) (*req.Client, error) {
 	}
 
 	s.mu.RLock()
-	if c, ok := s.clients[proxyKey]; ok {
+	pool := s.clients
+	if !followRedirects {
+		pool = s.noRedirectClients
+	}
+	if c, ok := pool[proxyKey]; ok {
 		s.mu.RUnlock()
 		return c, nil
 	}
@@ -134,7 +164,11 @@ func (s *Service) getHTTPClient(proxyURL string) (*req.Client, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c, ok := s.clients[proxyKey]; ok {
+	pool = s.clients
+	if !followRedirects {
+		pool = s.noRedirectClients
+	}
+	if c, ok := pool[proxyKey]; ok {
 		return c, nil
 	}
 
@@ -152,10 +186,13 @@ func (s *Service) getHTTPClient(proxyURL string) (*req.Client, error) {
 	c.Transport.IdleConnTimeout = 60 * time.Second
 	c.Transport.MaxIdleConns = 32
 	c.Transport.MaxIdleConnsPerHost = 8
+	if !followRedirects {
+		c.SetRedirectPolicy(req.NoRedirectPolicy())
+	}
 	if proxyKey != "" {
 		c.SetProxyURL(proxyKey)
 	}
-	s.clients[proxyKey] = c
+	pool[proxyKey] = c
 	return c, nil
 }
 
@@ -167,9 +204,31 @@ func (s *Service) doJSONRequest(
 	headers http.Header,
 	reqBody any,
 ) (int, []byte, error) {
-	client, err := s.getHTTPClient(proxyURL)
+	code, _, body, err := s.doHTTPRequestWithHeaders(ctx, method, targetURL, proxyURL, headers, reqBody, false, maxResponseBytes)
+	return code, body, err
+}
+
+func (s *Service) doHTTPRequestWithHeaders(
+	ctx context.Context,
+	method string,
+	targetURL string,
+	proxyURL string,
+	headers http.Header,
+	reqBody any,
+	noRedirect bool,
+	limitBytes int64,
+) (int, http.Header, []byte, error) {
+	var (
+		client *req.Client
+		err    error
+	)
+	if noRedirect {
+		client, err = s.getNoRedirectHTTPClient(proxyURL)
+	} else {
+		client, err = s.getHTTPClient(proxyURL)
+	}
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 
 	r := client.R().SetContext(ctx)
@@ -179,18 +238,31 @@ func (s *Service) doJSONRequest(
 		}
 	}
 	if reqBody != nil {
-		raw, err := json.Marshal(reqBody)
-		if err != nil {
-			return 0, nil, fmt.Errorf("marshal request body: %w", err)
+		switch b := reqBody.(type) {
+		case []byte:
+			if r.Headers.Get("Content-Type") == "" {
+				r.SetHeader("Content-Type", "application/json")
+			}
+			r.SetBodyBytes(b)
+		case string:
+			if r.Headers.Get("Content-Type") == "" {
+				r.SetHeader("Content-Type", "application/json")
+			}
+			r.SetBodyString(b)
+		default:
+			raw, err := json.Marshal(reqBody)
+			if err != nil {
+				return 0, nil, nil, fmt.Errorf("marshal request body: %w", err)
+			}
+			if r.Headers.Get("Content-Type") == "" {
+				r.SetHeader("Content-Type", "application/json")
+			}
+			r.SetBodyBytes(raw)
 		}
-		if r.Headers.Get("Content-Type") == "" {
-			r.SetHeader("Content-Type", "application/json")
-		}
-		r.SetBodyBytes(raw)
 	}
 
 	var resp *req.Response
-	switch method {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
 	case http.MethodPost:
 		resp, err = r.Post(targetURL)
 	case http.MethodPut:
@@ -202,18 +274,26 @@ func (s *Service) doJSONRequest(
 		if resp != nil && resp.Response != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		return 0, nil, fmt.Errorf("%w: %v", ErrUpstreamHTTP, err)
+		return 0, nil, nil, fmt.Errorf("%w: %v", ErrUpstreamHTTP, err)
 	}
 	if resp == nil || resp.Response == nil || resp.Body == nil {
-		return 0, nil, fmt.Errorf("%w: empty HTTP response", ErrUpstreamHTTP)
+		return 0, nil, nil, fmt.Errorf("%w: empty HTTP response", ErrUpstreamHTTP)
 	}
 	defer resp.Body.Close()
 
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if readErr != nil {
-		return resp.StatusCode, nil, fmt.Errorf("%w: read response body: %v", ErrUpstreamHTTP, readErr)
+	if limitBytes <= 0 {
+		limitBytes = maxResponseBytes
 	}
-	return resp.StatusCode, body, nil
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, limitBytes))
+	if readErr != nil {
+		return resp.StatusCode, resp.Header.Clone(), nil, fmt.Errorf("%w: read response body: %v", ErrUpstreamHTTP, readErr)
+	}
+	return resp.StatusCode, resp.Header.Clone(), body, nil
+}
+
+func sha256Hex(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
 }
 
 // normalizeSiteRoot strips trailing slashes and API version suffixes (/v1, /v1beta)
@@ -287,31 +367,81 @@ type newAPIPricingData struct {
 }
 
 type newAPITokenItem struct {
-	ID     int64
-	Name   string
-	Key    string
-	Status int
-	Group  string
+	ID             int64
+	Name           string
+	Key            string
+	Status         int
+	Group          string
+	RemainQuota    int64
+	UsedQuota      int64
+	UnlimitedQuota bool
+	ExpiredTime    int64
+}
+
+type newAPIUserSelfInfo struct {
+	Group     string
+	Quota     int64
+	UsedQuota int64
+	Username  string
 }
 
 func (s *Service) fetchNewAPIUserSelf(ctx context.Context, baseURL, proxyURL, mgmtToken, mgmtUserID string, extra map[string]string) (string, error) {
+	info, err := s.fetchNewAPIUserSelfInfo(ctx, baseURL, proxyURL, mgmtToken, mgmtUserID, extra)
+	if err != nil {
+		return "", err
+	}
+	return info.Group, nil
+}
+
+func (s *Service) fetchNewAPIUserSelfInfo(ctx context.Context, baseURL, proxyURL, mgmtToken, mgmtUserID string, extra map[string]string) (*newAPIUserSelfInfo, error) {
 	root := normalizeSiteRoot(baseURL)
 	if root == "" {
-		return "", fmt.Errorf("%w: baseUrl is empty", ErrInvalidInput)
+		return nil, fmt.Errorf("%w: baseUrl is empty", ErrInvalidInput)
 	}
 	hdr := BuildNewAPIMgmtHeaders(mgmtToken, mgmtUserID, extra)
 	code, body, err := s.doJSONRequest(ctx, http.MethodGet, root+"/api/user/self", proxyURL, hdr, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if code != http.StatusOK || !gjson.ValidBytes(body) {
-		return "", fmt.Errorf("%w: GET /api/user/self HTTP %d: %s", ErrUpstreamHTTP, code, extractUpstreamErrMsg(body))
+		return nil, fmt.Errorf("%w: GET /api/user/self HTTP %d: %s", ErrUpstreamHTTP, code, extractUpstreamErrMsg(body))
 	}
 	parsed := gjson.ParseBytes(body)
-	if s := parsed.Get("success"); s.Exists() && !s.Bool() {
-		return "", fmt.Errorf("%w: GET /api/user/self failed: %s", ErrUpstreamHTTP, extractUpstreamErrMsg(body))
+	if okRes := parsed.Get("success"); okRes.Exists() && !okRes.Bool() {
+		return nil, fmt.Errorf("%w: GET /api/user/self failed: %s", ErrUpstreamHTTP, extractUpstreamErrMsg(body))
 	}
-	return strings.TrimSpace(parsed.Get("data.group").String()), nil
+	data := parsed.Get("data")
+	return &newAPIUserSelfInfo{
+		Group:     strings.TrimSpace(data.Get("group").String()),
+		Quota:     data.Get("quota").Int(),
+		UsedQuota: data.Get("used_quota").Int(),
+		Username:  strings.TrimSpace(data.Get("username").String()),
+	}, nil
+}
+
+func (s *Service) fetchNewAPIQuotaPerUnit(ctx context.Context, baseURL, proxyURL string, extra map[string]string) (float64, string) {
+	const defaultQuotaPerUnit = 500000.0
+	root := normalizeSiteRoot(baseURL)
+	if root == "" {
+		return defaultQuotaPerUnit, "USD"
+	}
+	hdr := BuildNewAPIMgmtHeaders("", "", extra)
+	code, body, err := s.doJSONRequest(ctx, http.MethodGet, root+"/api/status", proxyURL, hdr, nil)
+	if err != nil || code != http.StatusOK || !gjson.ValidBytes(body) {
+		return defaultQuotaPerUnit, "USD"
+	}
+	parsed := gjson.ParseBytes(body)
+	qpu := parsed.Get("data.quota_per_unit").Float()
+	if qpu <= 0 {
+		qpu = defaultQuotaPerUnit
+	}
+	currency := "USD"
+	displayType := strings.ToUpper(strings.TrimSpace(parsed.Get("data.quota_display_type").String()))
+	switch displayType {
+	case "CNY", "RMB":
+		currency = "CNY"
+	}
+	return qpu, currency
 }
 
 func (s *Service) fetchNewAPISelfGroups(ctx context.Context, baseURL, proxyURL, mgmtToken, mgmtUserID string, extra map[string]string) (map[string]newAPIGroupMeta, error) {
@@ -568,11 +698,15 @@ func (s *Service) fetchNewAPITokens(ctx context.Context, baseURL, proxyURL, mgmt
 				status = 1
 			}
 			out = append(out, newAPITokenItem{
-				ID:     id,
-				Name:   strings.TrimSpace(item.Get("name").String()),
-				Key:    strings.TrimSpace(item.Get("key").String()),
-				Status: status,
-				Group:  strings.TrimSpace(item.Get("group").String()),
+				ID:             id,
+				Name:           strings.TrimSpace(item.Get("name").String()),
+				Key:            strings.TrimSpace(item.Get("key").String()),
+				Status:         status,
+				Group:          strings.TrimSpace(item.Get("group").String()),
+				RemainQuota:    item.Get("remain_quota").Int(),
+				UsedQuota:      item.Get("used_quota").Int(),
+				UnlimitedQuota: item.Get("unlimited_quota").Bool(),
+				ExpiredTime:    item.Get("expired_time").Int(),
 			})
 			return true
 		})

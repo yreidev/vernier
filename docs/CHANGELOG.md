@@ -5,6 +5,23 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.5] - 2026-12-04
+
+新增上游渠道与密钥全市场余额检测、原生 Claude Code Hub（`cch`）渠道适配、Server酱 Max 告警推送与交互回调，以及请求日志上游渠道展示能力。
+
+### 余额检测与原生 `cch` 适配
+- **全平台余额适配体系**：内置支持 `new_api`（`/api/status` 动态汇率、`/api/user/self` + `/api/token/`、`/api/usage/token/` `unlimited_quota` 防负值保护、`hard_limit_usd >= 100000000` 哨兵识别及 `credit_grants`）、`sub2api`（`/v1/usage`）、`cchp`（`/v1/cchp/account`）、`cch`、`litellm`（`/key/info` & `/user/info`）、`crs`（`/apiStats/api/user-stats`）、主流直连供应商（DeepSeek、OpenRouter、SiliconFlow、Moonshot、MiniMax Token Plan、智谱 Coding Plan、xAI、Novita AI、302.AI、AIProxy、OpenAI-SB、CloseAI）及 Tier 3 自定义 HTTP JSONPath 适配器。
+- **原生 Claude Code Hub（`cch`）适配器**：支持 `/api/auth/login` 会话登录与 `auth-token` Cookie 缓存自动续期、`getMyQuota` 10 维度限额窗口解析，以及 `getMyUsageLogsBatchFull` 近 24 小时加权倍率自动同步，无需额外代理服务。
+- **安全与聚合规则**：单次/全量巡检受 singleflight 与并发/节流（并发 4、间隔 >=200ms）保护；瞬时异常自动保留上次成功余额与时间戳；保留各数据源原币种展示并区分账号共享型（多 Key 去重取代表值）与单密钥独立型；可选按渠道开启有限额度耗尽自动禁用（绝不因无限额或查询报错误禁）。
+
+### Server酱 Max 推送与交互回调
+- **告警通知引擎**：支持通过环境变量 `SERVERCHAN_SENDKEY` 或控制台数据库 AES-GCM 加密配置 `SendKey`，按 UID 自动匹配入口地址，支持多条变动汇总 Markdown 表格、同密钥冷却防抖、Tag 校验与一键发送测试推送。
+- **ActionMotion 签名交互回调**：配置公网 HTTPS 回调域名后可下发 HMAC 签名的 `sccall://` 按钮，通过 `/api/scmax/action` 远程触发「立即复检全部余额」或「禁用指定密钥」。
+
+### 控制台与请求日志增强
+- **上游渠道控制台**：新增渠道与密钥级余额状态徽章、分窗口限额弹窗细节、一键检测/全部巡检操作、右上角 Server酱 Max 告警设置抽屉，以及单渠道「余额检测与自动告警」和自定义 HTTP 适配表单。
+- **请求日志与故障归因**：`/logs` 表格新增「上游渠道」列与「策略 / 分组」副标签；执行器在所有尝试失败后自动回填最后/有效尝试的上游渠道与密钥标识，便于快速排查失败来源。
+
 ## [0.1.0-beta.4] - 2026-12-03
 
 修复 `openai_responses`（`FormatCodex`）上游非流式请求兼容性与跨协议响应翻译失败兜底逻辑。

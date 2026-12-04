@@ -17,6 +17,7 @@ import (
 
 	"github.com/yreidev/vernier/internal/admin/gen"
 	"github.com/yreidev/vernier/internal/domain"
+	"github.com/yreidev/vernier/internal/notify"
 	"github.com/yreidev/vernier/internal/ratelimit"
 	"github.com/yreidev/vernier/internal/selfupdate"
 	"github.com/yreidev/vernier/internal/telemetry"
@@ -36,6 +37,7 @@ type fakeStore struct {
 	clientKeys    map[string]domain.ClientKey
 	errorRules    map[string]domain.ErrorRule
 	logs          map[string]domain.RequestLog
+	scmax         *domain.ServerChanMaxSettings
 	lastLogFilter LogFilter
 	overview      OverviewStats
 }
@@ -320,6 +322,138 @@ func (f *fakeStore) UpdateUpstreamKeyRatio(
 	f.upstreamKeys[keyID] = k
 	cp := k
 	return &cp, nil
+}
+
+func (f *fakeStore) UpdateUpstreamBalanceSnapshot(_ context.Context, upstreamID string, snap *domain.BalanceSnapshot) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.upstreams[upstreamID]
+	if !ok {
+		return ErrNotFound
+	}
+	if snap != nil {
+		cp := *snap
+		u.BalanceSnapshot = &cp
+	} else {
+		u.BalanceSnapshot = nil
+	}
+	f.upstreams[upstreamID] = u
+	return nil
+}
+
+func (f *fakeStore) UpdateUpstreamKeyBalanceSnapshot(_ context.Context, keyID string, snap *domain.BalanceSnapshot) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k, ok := f.upstreamKeys[keyID]
+	if !ok {
+		return ErrNotFound
+	}
+	if snap != nil {
+		cp := *snap
+		k.BalanceSnapshot = &cp
+	} else {
+		k.BalanceSnapshot = nil
+	}
+	f.upstreamKeys[keyID] = k
+	return nil
+}
+
+func (f *fakeStore) SetUpstreamKeyEnabled(_ context.Context, keyID string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k, ok := f.upstreamKeys[keyID]
+	if !ok {
+		return ErrNotFound
+	}
+	k.Enabled = enabled
+	f.upstreamKeys[keyID] = k
+	return nil
+}
+
+func (f *fakeStore) GetServerChanMaxSettings(_ context.Context, envFallbackSendKey string) (*domain.ServerChanMaxSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.scmax == nil {
+		d := domain.DefaultServerChanMaxSettings()
+		f.scmax = &d
+	}
+	cp := *f.scmax
+	cp.Tags = append([]string(nil), f.scmax.Tags...)
+	if cp.SendKeyPlain == "" && strings.TrimSpace(envFallbackSendKey) != "" {
+		envKey := strings.TrimSpace(envFallbackSendKey)
+		cp.SendKeyPlain = envKey
+		cp.HasSendKey = true
+		cp.SendKeyHint = maskSecret(envKey)
+		cp.SendKeySource = "env"
+	} else if cp.SendKeyPlain != "" {
+		cp.HasSendKey = true
+		cp.SendKeySource = "db"
+	}
+	return &cp, nil
+}
+
+func (f *fakeStore) SaveServerChanMaxSettings(_ context.Context, in *domain.ServerChanMaxSettings) (*domain.ServerChanMaxSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.scmax == nil {
+		d := domain.DefaultServerChanMaxSettings()
+		f.scmax = &d
+	}
+	cur := *f.scmax
+	if in.ClearSendKey {
+		cur.SendKeyPlain = ""
+		cur.SendKeyHint = ""
+		cur.HasSendKey = false
+		cur.SendKeySource = ""
+	} else if strings.TrimSpace(in.SendKeyPlain) != "" {
+		sk := strings.TrimSpace(in.SendKeyPlain)
+		if _, _, err := notify.ParseSendKey(sk); err != nil {
+			return nil, ErrInvalidInput
+		}
+		cur.SendKeyPlain = sk
+		cur.SendKeyHint = maskSecret(sk)
+		cur.HasSendKey = true
+		cur.SendKeySource = "db"
+	}
+	tags, err := notify.NormalizeTags(in.Tags)
+	if err != nil {
+		return nil, ErrInvalidInput
+	}
+	cur.Enabled = in.Enabled
+	cur.Endpoint = strings.TrimRight(strings.TrimSpace(in.Endpoint), "/")
+	cur.Tags = tags
+	cur.ConsoleURL = strings.TrimRight(strings.TrimSpace(in.ConsoleURL), "/")
+	cur.ActionMotionEnabled = cur.ConsoleURL != ""
+	cur.RepeatCooldownMinutes = in.RepeatCooldownMinutes
+	if cur.RepeatCooldownMinutes <= 0 {
+		cur.RepeatCooldownMinutes = 360
+	}
+	cur.NotifyOnBalanceLow = in.NotifyOnBalanceLow
+	cur.NotifyOnBalanceEmpty = in.NotifyOnBalanceEmpty
+	cur.NotifyOnBalanceError = in.NotifyOnBalanceError
+	cur.NotifyOnBalanceRecovered = in.NotifyOnBalanceRecovered
+	cur.UpdatedAt = time.Now().UTC()
+	f.scmax = &cur
+	cp := cur
+	return &cp, nil
+}
+
+func (f *fakeStore) UpdateServerChanMaxDeliveryState(_ context.Context, pushID string, pushedAt time.Time, errMsg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.scmax == nil {
+		d := domain.DefaultServerChanMaxSettings()
+		f.scmax = &d
+	}
+	if !pushedAt.IsZero() {
+		ts := pushedAt.UTC()
+		f.scmax.LastPushAt = &ts
+	}
+	if pushID != "" {
+		f.scmax.LastPushID = pushID
+	}
+	f.scmax.LastError = errMsg
+	return nil
 }
 
 func (f *fakeStore) ListRouteGroups(_ context.Context) ([]domain.RouteGroup, error) {
@@ -1307,7 +1441,7 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 	}
 	var srResp gen.SyncKeyRatioResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &srResp)
-	if srResp.Status != gen.NeedsGroupSelection || srResp.CandidateGroups == nil || len(*srResp.CandidateGroups) != 2 {
+	if srResp.Status != gen.SyncKeyRatioResponseStatusNeedsGroupSelection || srResp.CandidateGroups == nil || len(*srResp.CandidateGroups) != 2 {
 		t.Fatalf("expected needs_group_selection with 2 candidates, got %+v", srResp)
 	}
 
@@ -1316,7 +1450,7 @@ func TestAdmin_FetchModelsRatioSyncNewApiGroupsAndBatchKeys(t *testing.T) {
 		t.Fatalf("sync-ratio confirm expected 200, got %d", rec.Code)
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &srResp)
-	if srResp.Status != gen.Synced || srResp.Multiplier == nil || *srResp.Multiplier != 0.6 {
+	if srResp.Status != gen.SyncKeyRatioResponseStatusSynced || srResp.Multiplier == nil || *srResp.Multiplier != 0.6 {
 		t.Fatalf("expected synced 0.6, got %+v", srResp)
 	}
 	if srResp.Key == nil || srResp.Key.GroupMultiplier != 0.6 || srResp.Key.EffectiveCostMultiplier < 0.2999 || srResp.Key.EffectiveCostMultiplier > 0.3001 {
@@ -2280,5 +2414,151 @@ func TestAdmin_StartSystemUpdate202AndRepoUnbound(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &actionResp)
 	if !actionResp.Ok || actionResp.Restarting || actionResp.TargetVersion == nil || *actionResp.TargetVersion != "0.2.0" || fu.startedVersion != "0.2.0" {
 		t.Fatalf("unexpected 202 update response: %+v startedVersion=%q", actionResp, fu.startedVersion)
+	}
+}
+
+func TestAdmin_BalanceChecksAndServerChanMaxSettings(t *testing.T) {
+	t.Parallel()
+
+	var scmaxPayloads [][]byte
+	scmaxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r.Body)
+		scmaxPayloads = append(scmaxPayloads, buf.Bytes())
+		w.Header().Set("X-Request-ID", "req_test_1")
+		_, _ = w.Write([]byte(`{"pushid":"push_test_1","message_id":"msg_test_1"}`))
+	}))
+	defer scmaxSrv.Close()
+
+	balSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/usage" {
+			_, _ = w.Write([]byte(`{"isValid":true,"balance":12.34,"unit":"USD"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer balSrv.Close()
+
+	fs := newFakeStore()
+	now := time.Now().UTC()
+	fs.upstreams["up_bal"] = domain.Upstream{
+		ID:            "up_bal",
+		Name:          "sub2-bal",
+		Protocol:      domain.ProtocolOpenAIResponses,
+		BaseURL:       balSrv.URL,
+		UpstreamType:  domain.UpstreamTypeSub2API,
+		BalanceConfig: domain.DefaultUpstreamBalanceConfig(),
+		Enabled:       true,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	fs.upstreamKeys["uk_bal"] = domain.UpstreamKey{
+		ID:          "uk_bal",
+		UpstreamID:  "up_bal",
+		Name:        "k-bal",
+		SecretPlain: "sk-bal-test",
+		SecretHint:  "sk-bal...",
+		Enabled:     true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+
+	fastParams := &argon2id.Params{Memory: 8 * 1024, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}
+	authMgr, err := NewAuthManagerWithParams("ver-pass", []byte("0123456789abcdef0123456789abcdef"), time.Hour, fastParams)
+	if err != nil {
+		t.Fatalf("NewAuthManager: %v", err)
+	}
+
+	envKey := "scx-99-abcdef1234567890"
+	srv := NewServer(Dependencies{
+		Version:              "0.1.0",
+		Auth:                 authMgr,
+		Store:                fs,
+		EnvServerChanSendKey: envKey,
+	})
+	root := chi.NewRouter()
+	root.Mount("/api/admin", srv.Handler())
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/admin/auth/login", strings.NewReader(`{"password":"ver-pass"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	root.ServeHTTP(loginRec, loginReq)
+	cookie := loginRec.Result().Cookies()[0]
+
+	doJSON := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		root.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Check key balance -> 200
+	rec := doJSON(http.MethodPost, "/api/admin/upstream-keys/uk_bal/check-balance", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check key balance expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var keyResp gen.KeyBalanceCheckResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &keyResp)
+	if keyResp.Snapshot == nil || keyResp.Snapshot.Amount == nil || *keyResp.Snapshot.Amount != 12.34 {
+		t.Fatalf("unexpected key balance snapshot: %+v", keyResp.Snapshot)
+	}
+
+	// 2. Check upstream balance & global sweep
+	rec = doJSON(http.MethodPost, "/api/admin/upstreams/up_bal/check-balance", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check upstream balance expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(http.MethodPost, "/api/admin/upstreams/check-balances", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check all balances expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Unknown upstream -> 404
+	if nf := doJSON(http.MethodPost, "/api/admin/upstreams/up_missing/check-balance", ""); nf.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing upstream, got %d", nf.Code)
+	}
+
+	// 4. GET ServerChan Max reflects env fallback & redacts plaintext
+	rec = doJSON(http.MethodGet, "/api/admin/notifications/serverchan-max", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get scmax expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), envKey) {
+		t.Fatal("ServerChan Max settings response MUST NOT leak plaintext SendKey")
+	}
+	var scView gen.ServerChanMaxSettingsView
+	_ = json.Unmarshal(rec.Body.Bytes(), &scView)
+	if scView.SendKeySource != gen.ServerChanMaxSendKeySourceEnv || scView.Uid != "99" || !scView.HasSendKey {
+		t.Fatalf("unexpected env fallback view: %+v", scView)
+	}
+
+	// 5. Validation rejects invalid sendKey & localhost actionBaseUrl
+	badSK := `{"enabled":true,"sendKey":"bad-key","notifyOnLow":true,"notifyOnEmpty":true,"notifyOnError":false,"notifyOnRecovered":false,"cooldownMinutes":60}`
+	if r := doJSON(http.MethodPut, "/api/admin/notifications/serverchan-max", badSK); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid sendKey, got %d", r.Code)
+	}
+	badURL := `{"enabled":true,"actionBaseUrl":"http://localhost:8080","notifyOnLow":true,"notifyOnEmpty":true,"notifyOnError":false,"notifyOnRecovered":false,"cooldownMinutes":60}`
+	if r := doJSON(http.MethodPut, "/api/admin/notifications/serverchan-max", badURL); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on non-public actionBaseUrl, got %d", r.Code)
+	}
+
+	// 6. Save valid DB settings pointing baseUrl to mock server & trigger test push
+	goodBody := `{"enabled":true,"sendKey":"scx-123-0123456789abcdef","baseUrl":"` + scmaxSrv.URL + `","tags":["prod","alert"],"actionBaseUrl":"https://vernier.example.com","notifyOnLow":true,"notifyOnEmpty":true,"notifyOnError":true,"notifyOnRecovered":true,"cooldownMinutes":30}`
+	rec = doJSON(http.MethodPut, "/api/admin/notifications/serverchan-max", goodBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put scmax expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "0123456789abcdef") {
+		t.Fatal("PUT response MUST NOT leak plaintext SendKey")
+	}
+
+	rec = doJSON(http.MethodPost, "/api/admin/notifications/serverchan-max/test", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("test scmax push expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(scmaxPayloads) != 1 {
+		t.Fatalf("expected 1 test HTTP delivery, got %d", len(scmaxPayloads))
 	}
 }

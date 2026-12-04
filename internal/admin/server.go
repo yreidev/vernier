@@ -14,6 +14,7 @@ import (
 
 	"github.com/yreidev/vernier/internal/admin/gen"
 	"github.com/yreidev/vernier/internal/domain"
+	"github.com/yreidev/vernier/internal/notify"
 	"github.com/yreidev/vernier/internal/release"
 	"github.com/yreidev/vernier/internal/selfupdate"
 	"github.com/yreidev/vernier/internal/upstreamsync"
@@ -88,6 +89,13 @@ type Store interface {
 	UpdateUpstreamMgmtAuthAndSync(ctx context.Context, upstreamID string, mgmtUserID string, mgmtTokenPlain string, syncCfg *domain.UpstreamSyncConfig) (*domain.Upstream, error)
 	UpdateUpstreamKeyRatio(ctx context.Context, keyID string, multiplier float64, upstreamGroup string, ratioSource string, syncedAt time.Time) (*domain.UpstreamKey, error)
 
+	UpdateUpstreamBalanceSnapshot(ctx context.Context, upstreamID string, snap *domain.BalanceSnapshot) error
+	UpdateUpstreamKeyBalanceSnapshot(ctx context.Context, keyID string, snap *domain.BalanceSnapshot) error
+	SetUpstreamKeyEnabled(ctx context.Context, keyID string, enabled bool) error
+	GetServerChanMaxSettings(ctx context.Context, envFallbackSendKey string) (*domain.ServerChanMaxSettings, error)
+	SaveServerChanMaxSettings(ctx context.Context, in *domain.ServerChanMaxSettings) (*domain.ServerChanMaxSettings, error)
+	UpdateServerChanMaxDeliveryState(ctx context.Context, pushID string, pushedAt time.Time, errMsg string) error
+
 	ListRouteGroups(ctx context.Context) ([]domain.RouteGroup, error)
 	GetRouteGroup(ctx context.Context, id string) (*domain.RouteGroup, error)
 	CreateRouteGroup(ctx context.Context, g *domain.RouteGroup) error
@@ -142,46 +150,50 @@ var _ UpdaterService = (*selfupdate.Manager)(nil)
 // Dependencies collects all collaborators needed to run the admin HTTP server.
 // RateLimiter, Queue, FlowObserver, Cluster, GatewayAddr, and Updater are optional and nil-safe.
 type Dependencies struct {
-	Version      string
-	Auth         *AuthManager
-	Store        Store
-	Routing      domain.RoutingProvider
-	Scheduler    domain.SchedulerProvider
-	Health       domain.HealthProvider
-	Inflight     domain.InflightProvider
-	Sessions     domain.SessionProvider
-	RateLimiter  domain.RateLimiter
-	Queue        domain.QueueAcquirer
-	FlowObserver domain.FlowObserver
-	Cluster      domain.ClusterStatusProvider
-	GatewayAddr  string
-	UpstreamOps  UpstreamOps
-	UpstreamSync *upstreamsync.Service
-	Updater      UpdaterService
-	SSEInterval  time.Duration
-	NowFn        func() time.Time
+	Version              string
+	Auth                 *AuthManager
+	Store                Store
+	Routing              domain.RoutingProvider
+	Scheduler            domain.SchedulerProvider
+	Health               domain.HealthProvider
+	Inflight             domain.InflightProvider
+	Sessions             domain.SessionProvider
+	RateLimiter          domain.RateLimiter
+	Queue                domain.QueueAcquirer
+	FlowObserver         domain.FlowObserver
+	Cluster              domain.ClusterStatusProvider
+	GatewayAddr          string
+	UpstreamOps          UpstreamOps
+	UpstreamSync         *upstreamsync.Service
+	Notifier             *notify.Dispatcher
+	EnvServerChanSendKey string
+	Updater              UpdaterService
+	SSEInterval          time.Duration
+	NowFn                func() time.Time
 }
 
 // Server implements gen.StrictServerInterface for the Vernier admin console.
 type Server struct {
-	version     string
-	auth        *AuthManager
-	store       Store
-	routing     domain.RoutingProvider
-	scheduler   domain.SchedulerProvider
-	health      domain.HealthProvider
-	inflight    domain.InflightProvider
-	sessions    domain.SessionProvider
-	rateLimiter domain.RateLimiter
-	queue       domain.QueueAcquirer
-	flow        domain.FlowObserver
-	cluster     domain.ClusterStatusProvider
-	gatewayAddr string
-	ops         UpstreamOps
-	sync        *upstreamsync.Service
-	updater     UpdaterService
-	sseInterval time.Duration
-	nowFn       func() time.Time
+	version              string
+	auth                 *AuthManager
+	store                Store
+	routing              domain.RoutingProvider
+	scheduler            domain.SchedulerProvider
+	health               domain.HealthProvider
+	inflight             domain.InflightProvider
+	sessions             domain.SessionProvider
+	rateLimiter          domain.RateLimiter
+	queue                domain.QueueAcquirer
+	flow                 domain.FlowObserver
+	cluster              domain.ClusterStatusProvider
+	gatewayAddr          string
+	ops                  UpstreamOps
+	sync                 *upstreamsync.Service
+	notifier             *notify.Dispatcher
+	envServerChanSendKey string
+	updater              UpdaterService
+	sseInterval          time.Duration
+	nowFn                func() time.Time
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -200,9 +212,25 @@ func NewServer(deps Dependencies) *Server {
 	if sseInterval <= 0 {
 		sseInterval = DefaultSSEInterval
 	}
+	notifier := deps.Notifier
+	if notifier == nil && deps.Store != nil {
+		var eventSink func(domain.SystemEvent)
+		if deps.FlowObserver != nil {
+			eventSink = deps.FlowObserver.RecordSystemEvent
+		}
+		notifier = notify.NewDispatcher(deps.Store, deps.EnvServerChanSendKey, nil, eventSink)
+	}
 	syncSvc := deps.UpstreamSync
 	if syncSvc == nil && deps.Store != nil {
-		syncSvc = upstreamsync.NewService(deps.Store, deps.Routing, upstreamsync.WithNowFn(nowFn))
+		var opts []upstreamsync.Option
+		opts = append(opts, upstreamsync.WithNowFn(nowFn))
+		if deps.FlowObserver != nil {
+			opts = append(opts, upstreamsync.WithEventSink(deps.FlowObserver.RecordSystemEvent))
+		}
+		if notifier != nil {
+			opts = append(opts, upstreamsync.WithBalanceAlertSink(notifier.NotifyBalanceEvents))
+		}
+		syncSvc = upstreamsync.NewService(deps.Store, deps.Routing, opts...)
 	}
 	queue := deps.Queue
 	if queue == nil && deps.Inflight != nil {
@@ -215,24 +243,26 @@ func NewServer(deps Dependencies) *Server {
 		gatewayAddr = ":8080"
 	}
 	return &Server{
-		version:     version,
-		auth:        deps.Auth,
-		store:       deps.Store,
-		routing:     deps.Routing,
-		scheduler:   deps.Scheduler,
-		health:      deps.Health,
-		inflight:    deps.Inflight,
-		sessions:    deps.Sessions,
-		rateLimiter: deps.RateLimiter,
-		queue:       queue,
-		flow:        deps.FlowObserver,
-		cluster:     deps.Cluster,
-		gatewayAddr: gatewayAddr,
-		ops:         deps.UpstreamOps,
-		sync:        syncSvc,
-		updater:     deps.Updater,
-		sseInterval: sseInterval,
-		nowFn:       nowFn,
+		version:              version,
+		auth:                 deps.Auth,
+		store:                deps.Store,
+		routing:              deps.Routing,
+		scheduler:            deps.Scheduler,
+		health:               deps.Health,
+		inflight:             deps.Inflight,
+		sessions:             deps.Sessions,
+		rateLimiter:          deps.RateLimiter,
+		queue:                queue,
+		flow:                 deps.FlowObserver,
+		cluster:              deps.Cluster,
+		gatewayAddr:          gatewayAddr,
+		ops:                  deps.UpstreamOps,
+		sync:                 syncSvc,
+		notifier:             notifier,
+		envServerChanSendKey: strings.TrimSpace(deps.EnvServerChanSendKey),
+		updater:              deps.Updater,
+		sseInterval:          sseInterval,
+		nowFn:                nowFn,
 	}
 }
 
@@ -1024,6 +1054,7 @@ func (s *Server) CreateUpstream(ctx context.Context, request gen.CreateUpstreamR
 		mgmtHint = maskSecret(mgmtToken)
 	}
 	syncCfg := applySyncConfigInput(domain.DefaultUpstreamSyncConfig(), b.SyncConfig)
+	balCfg := applyBalanceConfigInput(domain.DefaultUpstreamBalanceConfig(), b.BalanceConfig)
 
 	disabledCaps, err := fromGenCapabilities(b.DisabledCapabilities)
 	if err != nil {
@@ -1055,6 +1086,8 @@ func (s *Server) CreateUpstream(ctx context.Context, request gen.CreateUpstreamR
 		MgmtTokenPlain:       mgmtToken,
 		MgmtTokenHint:        mgmtHint,
 		SyncConfig:           syncCfg,
+		BalanceConfig:        balCfg,
+		BalanceConfigSet:     true,
 		Enabled:              derefBoolDefault(b.Enabled, true),
 		CreatedAt:            now,
 		UpdatedAt:            now,
@@ -1166,6 +1199,10 @@ func (s *Server) UpdateUpstream(ctx context.Context, request gen.UpdateUpstreamR
 		existing.MgmtTokenPlain = ""
 	}
 	existing.SyncConfig = applySyncConfigInput(existing.SyncConfig, b.SyncConfig)
+	if b.BalanceConfig != nil {
+		existing.BalanceConfig = applyBalanceConfigInput(existing.BalanceConfig, b.BalanceConfig)
+		existing.BalanceConfigSet = true
+	}
 	if b.Enabled != nil {
 		existing.Enabled = *b.Enabled
 	}
@@ -2533,6 +2570,8 @@ func (s *Server) toUpstreamView(u *domain.Upstream, now time.Time) gen.UpstreamV
 		HasMgmtToken:         u.MgmtTokenPlain != "" || u.MgmtTokenHint != "",
 		MgmtTokenHint:        u.MgmtTokenHint,
 		SyncConfig:           toUpstreamSyncConfigView(u.SyncConfig),
+		BalanceConfig:        toUpstreamBalanceConfigView(u.BalanceConfig),
+		BalanceSnapshot:      toBalanceSnapshotView(u.BalanceSnapshot),
 		Enabled:              u.Enabled,
 		Keys:                 keys,
 		CreatedAt:            u.CreatedAt,
@@ -2574,6 +2613,7 @@ func (s *Server) toUpstreamKeyView(u *domain.Upstream, k *domain.UpstreamKey, no
 		ManagedSource:           k.ManagedSource,
 		RatioSource:             k.RatioSource,
 		RatioSyncedAt:           k.RatioSyncedAt,
+		BalanceSnapshot:         toBalanceSnapshotView(k.BalanceSnapshot),
 		Enabled:                 k.Enabled,
 		HealthScore:             hv.Score,
 		Tier:                    gen.HealthTier(hv.Tier),

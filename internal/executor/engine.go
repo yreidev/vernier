@@ -1247,6 +1247,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 
 	// 3. Handle failure (nothing has been written to w yet!).
 	if execErr != nil || winner == nil {
+		backfillFailedRouteTarget(&res)
 		if !hadAnyCandidates {
 			if req.Operation == "count_tokens" {
 				return e.respondOfflineCountTokens(w, req, res, reqStart)
@@ -2335,6 +2336,34 @@ func buildProbePayload(proto domain.Protocol, model string) []byte {
 			"messages":   []map[string]any{{"role": "user", "content": "hi"}},
 		})
 		return b
+	}
+}
+
+func backfillFailedRouteTarget(res *ExecResult) {
+	if res == nil || len(res.AttemptTrail) == 0 {
+		return
+	}
+	last := res.AttemptTrail[len(res.AttemptTrail)-1]
+	if res.UpstreamID == "" {
+		res.UpstreamID = last.UpstreamID
+	}
+	if res.UpstreamKeyID == "" {
+		res.UpstreamKeyID = last.KeyID
+	}
+	if res.UpstreamModel == "" {
+		res.UpstreamModel = last.UpstreamModel
+	}
+	if res.GroupID == "" {
+		res.GroupID = last.GroupID
+	}
+	if res.UpstreamProtocol == "" && res.UpstreamID != "" {
+		for _, tr := range res.ScoreTrace {
+			if tr.UpstreamID == res.UpstreamID && tr.UpstreamProtocol != "" {
+				res.UpstreamProtocol = tr.UpstreamProtocol
+				res.IsPassthrough = tr.UpstreamProtocol == res.InboundProtocol
+				break
+			}
+		}
 	}
 }
 

@@ -443,7 +443,19 @@ func (s *Service) probeAndPersistKeyRatio(
 			Message: res.Message,
 		}, nil
 
-	default: // UpstreamTypeAuto: probe in order cchp -> sub2api -> new_api
+	case domain.UpstreamTypeCCH:
+		res, matched := s.tryProbeCCH(ctx, upstream, key)
+		if matched {
+			return res, nil
+		}
+		return &KeyRatioSyncResult{
+			KeyID:   key.ID,
+			Status:  StatusUnsupported,
+			Source:  "cch",
+			Message: res.Message,
+		}, nil
+
+	default: // UpstreamTypeAuto: probe in order cchp -> sub2api -> new_api -> cch
 		// If caller explicitly selected a New-API upstreamGroup in confirmation modal, jump straight to New-API.
 		if overrideGroup != "" {
 			if res, matched := s.tryProbeNewAPI(ctx, upstream, key, overrideGroup, cache); matched {
@@ -459,11 +471,16 @@ func (s *Service) probeAndPersistKeyRatio(
 		if res, matched := s.tryProbeNewAPI(ctx, upstream, key, overrideGroup, cache); matched {
 			return res, nil
 		}
+		if !knownUnsupportedBalanceHost(upstream.BaseURL) {
+			if res, matched := s.tryProbeCCH(ctx, upstream, key); matched {
+				return res, nil
+			}
+		}
 		return &KeyRatioSyncResult{
 			KeyID:   key.ID,
 			Status:  StatusUnsupported,
 			Source:  "auto",
-			Message: "未检测到 CCHP / Sub2API / New-API 倍率接口，请手动填写倍率或配置系统访问令牌",
+			Message: "未检测到 CCHP / Sub2API / New-API / CCH 倍率接口，请手动填写倍率或配置系统访问令牌",
 		}, nil
 	}
 }

@@ -3,15 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yreidev/vernier/internal/admin/gen"
 	"github.com/yreidev/vernier/internal/config"
+	"github.com/yreidev/vernier/internal/domain"
+	"github.com/yreidev/vernier/internal/notify"
 	"github.com/yreidev/vernier/internal/release"
 	"github.com/yreidev/vernier/internal/selfupdate"
 
@@ -700,5 +704,141 @@ func TestEndToEnd_SystemVersionPreferencesAndRollbackNotice(t *testing.T) {
 	}
 	if m.UpdateChannel != selfupdate.ChannelPrerelease || m.RolledBack != nil {
 		t.Fatalf("unexpected persisted manifest: %+v", m)
+	}
+}
+
+func TestEndToEnd_SCMaxActionCallbackEndpoint(t *testing.T) {
+	dataDir := t.TempDir()
+	balSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/usage" {
+			_, _ = w.Write([]byte(`{"isValid":true,"balance":9.5,"unit":"USD"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer balSrv.Close()
+
+	cfg, err := config.LoadWithOptions(env.Options{
+		Environment: map[string]string{
+			"ADDR":                    "127.0.0.1:0",
+			"DATA_DIR":                dataDir,
+			"ADMIN_PASSWORD":          "action-e2e-pass",
+			"CHECKPOINT_INTERVAL_SEC": "60",
+			"UPDATE_CHECK_ENABLED":    "false",
+			"SERVERCHAN_SENDKEY":      "scx-77-0123456789abcdef",
+		},
+	})
+	if err != nil {
+		t.Fatalf("config.LoadWithOptions: %v", err)
+	}
+
+	ctx := context.Background()
+	app, err := buildApplication(ctx, cfg)
+	if err != nil {
+		t.Fatalf("buildApplication: %v", err)
+	}
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_ = app.shutdown(shutCtx)
+	}()
+
+	// Login to admin API and seed one upstream + key.
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/admin/auth/login", strings.NewReader(`{"password":"action-e2e-pass"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	app.router.ServeHTTP(loginRec, loginReq)
+	cookie := loginRec.Result().Cookies()[0]
+
+	doAdmin := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rr := httptest.NewRecorder()
+		app.router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	createUp := `{"name":"sub2","protocol":"` + string(domain.ProtocolOpenAIResponses) + `","baseUrl":"` + balSrv.URL + `","upstreamType":"` + string(domain.UpstreamTypeSub2API) + `"}`
+	rec := doAdmin(http.MethodPost, "/api/admin/upstreams", createUp)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create upstream: %d %s", rec.Code, rec.Body.String())
+	}
+	var upView gen.UpstreamView
+	_ = json.Unmarshal(rec.Body.Bytes(), &upView)
+
+	rec = doAdmin(http.MethodPost, "/api/admin/upstreams/"+upView.Id+"/keys", `{"name":"k1","secret":"sk-e2e-bal"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create key: %d %s", rec.Code, rec.Body.String())
+	}
+	var keyView gen.UpstreamKeyView
+	_ = json.Unmarshal(rec.Body.Bytes(), &keyView)
+
+	// 1. Unsigned / invalid signature callback must be rejected with 403.
+	badReq := httptest.NewRequest(http.MethodPost, "/api/scmax/action?action=recheck_balances&sig=invalid", nil)
+	badRec := httptest.NewRecorder()
+	app.router.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on bad signature, got %d", badRec.Code)
+	}
+
+	// Derive the same HMAC secret as main.go and build signed ActionMotion URLs.
+	keyMat := append(append([]byte(nil), cfg.MasterKey...), []byte(":scmax-action")...)
+	if len(cfg.MasterKey) == 0 {
+		keyMat = []byte(cfg.SessionSecret + ":scmax-action")
+	}
+	hmacSecret := sha256.Sum256(keyMat)
+
+	// 2. Signed recheck_balances runs sweep and persists balance snapshot.
+	recheckBtn, ok := notify.BuildActionButton("https://vernier.example.com", hmacSecret[:], notify.ActionButtonOptions{
+		Label:  "复检余额",
+		Action: notify.ActionRecheckBalances,
+		Now:    time.Now().UTC(),
+	})
+	if !ok {
+		t.Fatal("BuildActionButton recheck failed")
+	}
+	uRecheck, _ := url.Parse(recheckBtn.Href)
+	recheckReq := httptest.NewRequest(http.MethodPost, uRecheck.Path+"?"+uRecheck.RawQuery, nil)
+	recheckRec := httptest.NewRecorder()
+	app.router.ServeHTTP(recheckRec, recheckReq)
+	if recheckRec.Code != http.StatusOK {
+		t.Fatalf("signed recheck expected 200, got %d: %s", recheckRec.Code, recheckRec.Body.String())
+	}
+
+	// 3. Signed disable_key disables target key cleanly.
+	disBtn, ok := notify.BuildActionButton("https://vernier.example.com", hmacSecret[:], notify.ActionButtonOptions{
+		Label:    "禁用密钥",
+		Action:   notify.ActionDisableKey,
+		TargetID: keyView.Id,
+		Now:      time.Now().UTC(),
+	})
+	if !ok {
+		t.Fatal("BuildActionButton disable failed")
+	}
+	uDis, _ := url.Parse(disBtn.Href)
+	disReq := httptest.NewRequest(http.MethodPost, uDis.Path+"?"+uDis.RawQuery, nil)
+	disRec := httptest.NewRecorder()
+	app.router.ServeHTTP(disRec, disReq)
+	if disRec.Code != http.StatusOK {
+		t.Fatalf("signed disable_key expected 200, got %d: %s", disRec.Code, disRec.Body.String())
+	}
+
+	// Verify key is now disabled and upstream balance snapshot was recorded.
+	listRec := doAdmin(http.MethodGet, "/api/admin/upstreams", "")
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list upstreams: %d", listRec.Code)
+	}
+	var listResp gen.UpstreamListResponse
+	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
+	if len(listResp.Items) != 1 || len(listResp.Items[0].Keys) != 1 {
+		t.Fatalf("unexpected upstream list: %+v", listResp.Items)
+	}
+	gotKey := listResp.Items[0].Keys[0]
+	if gotKey.Enabled {
+		t.Fatal("expected ActionDisableKey to disable target key")
+	}
+	if gotKey.BalanceSnapshot == nil || gotKey.BalanceSnapshot.Amount == nil || *gotKey.BalanceSnapshot.Amount != 9.5 {
+		t.Fatalf("expected persisted key balance snapshot $9.5, got %+v", gotKey.BalanceSnapshot)
 	}
 }

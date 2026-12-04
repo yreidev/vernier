@@ -215,6 +215,32 @@ func (a *adminStoreAdapter) UpdateUpstreamKeyRatio(
 	return updated, nil
 }
 
+func (a *adminStoreAdapter) UpdateUpstreamBalanceSnapshot(ctx context.Context, upstreamID string, snap *domain.BalanceSnapshot) error {
+	return mapStoreErr(a.s.UpdateUpstreamBalanceSnapshot(ctx, upstreamID, snap))
+}
+
+func (a *adminStoreAdapter) UpdateUpstreamKeyBalanceSnapshot(ctx context.Context, keyID string, snap *domain.BalanceSnapshot) error {
+	return mapStoreErr(a.s.UpdateUpstreamKeyBalanceSnapshot(ctx, keyID, snap))
+}
+
+func (a *adminStoreAdapter) SetUpstreamKeyEnabled(ctx context.Context, keyID string, enabled bool) error {
+	return mapStoreErr(a.s.SetUpstreamKeyEnabled(ctx, keyID, enabled))
+}
+
+func (a *adminStoreAdapter) GetServerChanMaxSettings(ctx context.Context, envFallbackSendKey string) (*domain.ServerChanMaxSettings, error) {
+	out, err := a.s.GetServerChanMaxSettings(ctx, envFallbackSendKey)
+	return out, mapStoreErr(err)
+}
+
+func (a *adminStoreAdapter) SaveServerChanMaxSettings(ctx context.Context, in *domain.ServerChanMaxSettings) (*domain.ServerChanMaxSettings, error) {
+	out, err := a.s.SaveServerChanMaxSettings(ctx, in)
+	return out, mapStoreErr(err)
+}
+
+func (a *adminStoreAdapter) UpdateServerChanMaxDeliveryState(ctx context.Context, pushID string, pushedAt time.Time, errMsg string) error {
+	return mapStoreErr(a.s.UpdateServerChanMaxDeliveryState(ctx, pushID, pushedAt, errMsg))
+}
+
 func (a *adminStoreAdapter) ListRouteGroups(ctx context.Context) ([]domain.RouteGroup, error) {
 	items, err := a.s.ListRouteGroups(ctx)
 	return items, mapStoreErr(err)

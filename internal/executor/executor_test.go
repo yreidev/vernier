@@ -2125,3 +2125,60 @@ func TestEngine_NonStreamCodexSynthesisAndBridgeTranslation(t *testing.T) {
 		}
 	})
 }
+
+type mockTraceScheduler struct {
+	mockPlanRecorderScheduler
+}
+
+func (s *mockTraceScheduler) Plan(req domain.PlanRequest) domain.PlanResult {
+	res := s.mockPlanRecorderScheduler.Plan(req)
+	for i, c := range res.Ordered {
+		if c.Upstream == nil || c.Key == nil {
+			continue
+		}
+		res.Traces = append(res.Traces, domain.CandidateScoreTrace{
+			Rank:             i + 1,
+			UpstreamID:       c.Upstream.ID,
+			UpstreamName:     c.Upstream.Name,
+			KeyID:            c.Key.ID,
+			KeyName:          c.Key.Name,
+			UpstreamProtocol: c.Upstream.Protocol,
+			IsPassthrough:    c.IsPassthrough,
+		})
+	}
+	return res
+}
+
+func TestEngine_FailedExecutionBackfillsUpstreamTarget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprint(w, `{"error":{"message":"bad model input","type":"invalid_request_error","code":"invalid_request_error"}}`)
+	}))
+	defer srv.Close()
+
+	eng := NewEngine(EngineDeps{Scheduler: &mockTraceScheduler{}, Health: health.NewTracker(), Inflight: newMockInflight()})
+	cand := makeCandidate("up-fail-target", "k-fail-target", srv.URL, domain.ProtocolOpenAIResponses, "gpt-5")
+	cand.IsPassthrough = false
+
+	rec := newTrackingRecorder()
+	res := eng.Execute(context.Background(), rec, ExecRequest{
+		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
+		InboundProtocol: domain.ProtocolOpenAIChat,
+		RequestedModel:  "gpt-5",
+		Operation:       "chat",
+		Stream:          false,
+		RawBody:         []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`),
+		Candidates:      []domain.Candidate{cand},
+	})
+
+	if res.StatusCode != http.StatusBadRequest || res.ErrorClass != domain.ErrClassClientInvalid {
+		t.Fatalf("expected 400 client_invalid, got status=%d class=%s err=%v", res.StatusCode, res.ErrorClass, res.Err)
+	}
+	if res.UpstreamID != "up-fail-target" || res.UpstreamKeyID != "k-fail-target" || res.UpstreamModel != "gpt-5" {
+		t.Fatalf("expected failed execution to backfill target, got up=%q key=%q model=%q", res.UpstreamID, res.UpstreamKeyID, res.UpstreamModel)
+	}
+	if res.UpstreamProtocol != domain.ProtocolOpenAIResponses || res.IsPassthrough {
+		t.Fatalf("expected failed execution to backfill upstreamProtocol=openai_responses isPassthrough=false, got proto=%q passthrough=%v", res.UpstreamProtocol, res.IsPassthrough)
+	}
+}

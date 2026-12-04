@@ -18,6 +18,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/yreidev/vernier/internal/domain"
+	"github.com/yreidev/vernier/internal/notify"
 )
 
 const (
@@ -105,6 +106,8 @@ type upstreamRow struct {
 	MgmtTokenCiphertext      string    `bun:"mgmt_token_ciphertext,notnull,default:''"`
 	MgmtTokenHint            string    `bun:"mgmt_token_hint,notnull,default:''"`
 	SyncConfigJSON           string    `bun:"sync_config_json,notnull,default:'{}'"`
+	BalanceConfigJSON        string    `bun:"balance_config_json,notnull,default:'{}'"`
+	BalanceSnapshotJSON      string    `bun:"balance_snapshot_json,notnull,default:''"`
 	Enabled                  bool      `bun:"enabled,notnull"`
 	CreatedAt                time.Time `bun:"created_at,notnull"`
 	UpdatedAt                time.Time `bun:"updated_at,notnull"`
@@ -132,9 +135,18 @@ type upstreamKeyRow struct {
 	ManagedTokenID           int64      `bun:"managed_token_id,notnull,default:0"`
 	RatioSource              string     `bun:"ratio_source,notnull,default:''"`
 	RatioSyncedAt            *time.Time `bun:"ratio_synced_at"`
+	BalanceSnapshotJSON      string     `bun:"balance_snapshot_json,notnull,default:''"`
 	Enabled                  bool       `bun:"enabled,notnull"`
 	CreatedAt                time.Time  `bun:"created_at,notnull"`
 	UpdatedAt                time.Time  `bun:"updated_at,notnull"`
+}
+
+type appSettingRow struct {
+	bun.BaseModel `bun:"table:app_settings,alias:as"`
+
+	Key       string    `bun:"key,pk"`
+	ValueJSON string    `bun:"value_json,notnull,default:'{}'"`
+	UpdatedAt time.Time `bun:"updated_at,notnull"`
 }
 
 type modelPriceRow struct {
@@ -686,7 +698,7 @@ func (s *Store) UpdateUpstream(ctx context.Context, u *domain.Upstream) (*domain
 		return nil, err
 	}
 
-	exclude := []string{"created_at"}
+	exclude := []string{"created_at", "balance_snapshot_json"}
 	if u.ClearMgmtToken {
 		row.MgmtTokenCiphertext = ""
 		row.MgmtTokenHint = ""
@@ -695,6 +707,9 @@ func (s *Store) UpdateUpstream(ctx context.Context, u *domain.Upstream) (*domain
 	}
 	if isZeroSyncConfig(u.SyncConfig) {
 		exclude = append(exclude, "sync_config_json")
+	}
+	if !u.BalanceConfigSet && isZeroBalanceConfig(u.BalanceConfig) {
+		exclude = append(exclude, "balance_config_json")
 	}
 
 	res, err := s.db.NewUpdate().
@@ -976,7 +991,7 @@ func (s *Store) UpdateUpstreamKey(ctx context.Context, k *domain.UpstreamKey) (*
 		UpdatedAt:                now,
 	}
 
-	exclude := []string{"upstream_id", "created_at"}
+	exclude := []string{"upstream_id", "created_at", "balance_snapshot_json"}
 	if k.SecretPlain != "" {
 		ciphertext, err := s.cipher.Encrypt(k.SecretPlain)
 		if err != nil {
@@ -2150,6 +2165,8 @@ func upstreamRowFromDomain(c *Cipher, u domain.Upstream, id, name, baseURL strin
 		MgmtTokenCiphertext:      mgmtCiphertext,
 		MgmtTokenHint:            mgmtHint,
 		SyncConfigJSON:           marshalSyncConfig(u.SyncConfig, isCreate),
+		BalanceConfigJSON:        marshalBalanceConfig(u.BalanceConfig, isCreate),
+		BalanceSnapshotJSON:      marshalBalanceSnapshot(u.BalanceSnapshot),
 		Enabled:                  u.Enabled,
 		CreatedAt:                createdAt.UTC(),
 		UpdatedAt:                updatedAt.UTC(),
@@ -2202,6 +2219,8 @@ func (r upstreamRow) toDomain(c *Cipher, keys []domain.UpstreamKey) (domain.Upst
 		MgmtTokenPlain:       mgmtPlain,
 		MgmtTokenHint:        r.MgmtTokenHint,
 		SyncConfig:           unmarshalSyncConfig(r.SyncConfigJSON),
+		BalanceConfig:        unmarshalBalanceConfig(r.BalanceConfigJSON),
+		BalanceSnapshot:      unmarshalBalanceSnapshot(r.BalanceSnapshotJSON),
 		Enabled:              r.Enabled,
 		Keys:                 keys,
 		CreatedAt:            r.CreatedAt.UTC(),
@@ -2239,10 +2258,78 @@ func (r upstreamKeyRow) toDomain(c *Cipher, groupIDs []string) (domain.UpstreamK
 		ManagedTokenID:       r.ManagedTokenID,
 		RatioSource:          r.RatioSource,
 		RatioSyncedAt:        cloneTimePtr(r.RatioSyncedAt),
+		BalanceSnapshot:      unmarshalBalanceSnapshot(r.BalanceSnapshotJSON),
 		Enabled:              r.Enabled,
 		CreatedAt:            r.CreatedAt.UTC(),
 		UpdatedAt:            r.UpdatedAt.UTC(),
 	}, nil
+}
+
+func isZeroBalanceConfig(cfg domain.UpstreamBalanceConfig) bool {
+	return !cfg.AutoCheckEnabled &&
+		cfg.IntervalMinutes == 0 &&
+		cfg.LowThreshold == 0 &&
+		!cfg.AutoDisableOnEmpty &&
+		(cfg.Custom == nil || (!cfg.Custom.Enabled && cfg.Custom.URL == "" && cfg.Custom.JSONPath == ""))
+}
+
+func marshalBalanceConfig(cfg domain.UpstreamBalanceConfig, isCreate bool) string {
+	if isCreate && isZeroBalanceConfig(cfg) {
+		cfg = domain.DefaultUpstreamBalanceConfig()
+	} else if cfg.IntervalMinutes <= 0 {
+		cfg.IntervalMinutes = 60
+	}
+	if cfg.LowThreshold < 0 {
+		cfg.LowThreshold = 0
+	}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+func unmarshalBalanceConfig(raw string) domain.UpstreamBalanceConfig {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "{}" || raw == "null" {
+		return domain.DefaultUpstreamBalanceConfig()
+	}
+	var cfg domain.UpstreamBalanceConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return domain.DefaultUpstreamBalanceConfig()
+	}
+	if cfg.IntervalMinutes <= 0 {
+		cfg.IntervalMinutes = 60
+	}
+	if cfg.LowThreshold < 0 {
+		cfg.LowThreshold = 0
+	}
+	return cfg
+}
+
+func marshalBalanceSnapshot(snap *domain.BalanceSnapshot) string {
+	if snap == nil {
+		return ""
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func unmarshalBalanceSnapshot(raw string) *domain.BalanceSnapshot {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" || raw == "{}" {
+		return nil
+	}
+	var snap domain.BalanceSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return nil
+	}
+	snap.CheckedAt = cloneTimePtr(snap.CheckedAt)
+	snap.LastSuccessAt = cloneTimePtr(snap.LastSuccessAt)
+	return &snap
 }
 
 func isZeroSyncConfig(cfg domain.UpstreamSyncConfig) bool {
@@ -2839,4 +2926,278 @@ func mapDBError(err error) error {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	return err
+}
+
+const serverChanMaxSettingKey = "notify:serverchan_max"
+
+type storedServerChanMaxSettings struct {
+	Enabled                  bool       `json:"enabled"`
+	SendKeyCiphertext        string     `json:"sendKeyCiphertext,omitempty"`
+	SendKeyHint              string     `json:"sendKeyHint,omitempty"`
+	Endpoint                 string     `json:"endpoint,omitempty"`
+	Tags                     []string   `json:"tags,omitempty"`
+	ConsoleURL               string     `json:"consoleUrl,omitempty"`
+	ActionMotionEnabled      *bool      `json:"actionMotionEnabled,omitempty"`
+	RepeatCooldownMinutes    int        `json:"repeatCooldownMinutes,omitempty"`
+	NotifyOnBalanceLow       *bool      `json:"notifyOnBalanceLow,omitempty"`
+	NotifyOnBalanceEmpty     *bool      `json:"notifyOnBalanceEmpty,omitempty"`
+	NotifyOnBalanceError     *bool      `json:"notifyOnBalanceError,omitempty"`
+	NotifyOnBalanceRecovered *bool      `json:"notifyOnBalanceRecovered,omitempty"`
+	LastPushAt               *time.Time `json:"lastPushAt,omitempty"`
+	LastPushID               string     `json:"lastPushId,omitempty"`
+	LastError                string     `json:"lastError,omitempty"`
+}
+
+func (s *Store) UpdateUpstreamBalanceSnapshot(ctx context.Context, upstreamID string, snap *domain.BalanceSnapshot) error {
+	upstreamID = strings.TrimSpace(upstreamID)
+	if upstreamID == "" {
+		return ErrNotFound
+	}
+	res, err := s.db.NewUpdate().
+		Model((*upstreamRow)(nil)).
+		Set("balance_snapshot_json = ?", marshalBalanceSnapshot(snap)).
+		Where("id = ?", upstreamID).
+		Exec(ctx)
+	if err != nil {
+		return mapDBError(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpdateUpstreamKeyBalanceSnapshot(ctx context.Context, keyID string, snap *domain.BalanceSnapshot) error {
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return ErrNotFound
+	}
+	res, err := s.db.NewUpdate().
+		Model((*upstreamKeyRow)(nil)).
+		Set("balance_snapshot_json = ?", marshalBalanceSnapshot(snap)).
+		Where("id = ?", keyID).
+		Exec(ctx)
+	if err != nil {
+		return mapDBError(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) SetUpstreamKeyEnabled(ctx context.Context, keyID string, enabled bool) error {
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return ErrNotFound
+	}
+	res, err := s.db.NewUpdate().
+		Model((*upstreamKeyRow)(nil)).
+		Set("enabled = ?", enabled).
+		Set("updated_at = ?", time.Now().UTC()).
+		Where("id = ?", keyID).
+		Exec(ctx)
+	if err != nil {
+		return mapDBError(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) loadStoredServerChanMax(ctx context.Context) (storedServerChanMaxSettings, time.Time, bool, error) {
+	var row appSettingRow
+	err := s.db.NewSelect().Model(&row).Where("key = ?", serverChanMaxSettingKey).Scan(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return storedServerChanMaxSettings{}, time.Time{}, false, nil
+		}
+		return storedServerChanMaxSettings{}, time.Time{}, false, mapDBError(err)
+	}
+	var raw storedServerChanMaxSettings
+	if strings.TrimSpace(row.ValueJSON) != "" && row.ValueJSON != "{}" {
+		if jErr := json.Unmarshal([]byte(row.ValueJSON), &raw); jErr != nil {
+			return storedServerChanMaxSettings{}, time.Time{}, false, fmt.Errorf("store: decode serverchan_max settings: %w", jErr)
+		}
+	}
+	return raw, row.UpdatedAt.UTC(), true, nil
+}
+
+func (s *Store) saveStoredServerChanMax(ctx context.Context, raw storedServerChanMaxSettings, now time.Time) error {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	row := appSettingRow{
+		Key:       serverChanMaxSettingKey,
+		ValueJSON: string(b),
+		UpdatedAt: now.UTC(),
+	}
+	_, err = s.db.NewInsert().
+		Model(&row).
+		On("CONFLICT (key) DO UPDATE").
+		Set("value_json = EXCLUDED.value_json").
+		Set("updated_at = EXCLUDED.updated_at").
+		Exec(ctx)
+	return mapDBError(err)
+}
+
+func (s *Store) toServerChanMaxDomain(raw storedServerChanMaxSettings, updatedAt time.Time, envFallbackSendKey string) (domain.ServerChanMaxSettings, error) {
+	out := domain.DefaultServerChanMaxSettings()
+	out.Enabled = raw.Enabled
+	out.Endpoint = strings.TrimRight(strings.TrimSpace(raw.Endpoint), "/")
+	if raw.Tags != nil {
+		out.Tags = append([]string(nil), raw.Tags...)
+	}
+	out.ConsoleURL = strings.TrimSpace(raw.ConsoleURL)
+	if raw.ActionMotionEnabled != nil {
+		out.ActionMotionEnabled = *raw.ActionMotionEnabled
+	}
+	if raw.RepeatCooldownMinutes > 0 {
+		out.RepeatCooldownMinutes = raw.RepeatCooldownMinutes
+	}
+	if raw.NotifyOnBalanceLow != nil {
+		out.NotifyOnBalanceLow = *raw.NotifyOnBalanceLow
+	}
+	if raw.NotifyOnBalanceEmpty != nil {
+		out.NotifyOnBalanceEmpty = *raw.NotifyOnBalanceEmpty
+	}
+	if raw.NotifyOnBalanceError != nil {
+		out.NotifyOnBalanceError = *raw.NotifyOnBalanceError
+	}
+	if raw.NotifyOnBalanceRecovered != nil {
+		out.NotifyOnBalanceRecovered = *raw.NotifyOnBalanceRecovered
+	}
+	out.LastPushAt = cloneTimePtr(raw.LastPushAt)
+	out.LastPushID = strings.TrimSpace(raw.LastPushID)
+	out.LastError = strings.TrimSpace(raw.LastError)
+	if !updatedAt.IsZero() {
+		out.UpdatedAt = updatedAt.UTC()
+	}
+
+	if strings.TrimSpace(raw.SendKeyCiphertext) != "" {
+		plain, err := s.cipher.Decrypt(raw.SendKeyCiphertext)
+		if err != nil {
+			return domain.ServerChanMaxSettings{}, err
+		}
+		out.SendKeyPlain = plain
+		out.HasSendKey = true
+		out.SendKeyHint = raw.SendKeyHint
+		if out.SendKeyHint == "" {
+			out.SendKeyHint = MaskSecret(plain)
+		}
+		out.SendKeySource = "db"
+	} else if fb := strings.TrimSpace(envFallbackSendKey); fb != "" {
+		out.SendKeyPlain = fb
+		out.HasSendKey = true
+		out.SendKeyHint = MaskSecret(fb)
+		out.SendKeySource = "env"
+	}
+
+	if out.Endpoint != "" {
+		out.ResolvedEndpoint = out.Endpoint
+	} else if out.SendKeyPlain != "" {
+		if _, base, err := notify.ParseSendKey(out.SendKeyPlain); err == nil {
+			out.ResolvedEndpoint = base
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetServerChanMaxSettings(ctx context.Context, envFallbackSendKey string) (*domain.ServerChanMaxSettings, error) {
+	raw, updatedAt, _, err := s.loadStoredServerChanMax(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.toServerChanMaxDomain(raw, updatedAt, envFallbackSendKey)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *Store) SaveServerChanMaxSettings(ctx context.Context, in *domain.ServerChanMaxSettings) (*domain.ServerChanMaxSettings, error) {
+	if in == nil {
+		return nil, fmt.Errorf("%w: nil settings", ErrInvalidArgument)
+	}
+	raw, _, _, err := s.loadStoredServerChanMax(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if in.ClearSendKey {
+		raw.SendKeyCiphertext = ""
+		raw.SendKeyHint = ""
+	} else if sk := strings.TrimSpace(in.SendKeyPlain); sk != "" {
+		if _, _, err := notify.ParseSendKey(sk); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidArgument, err)
+		}
+		cipherText, err := s.cipher.Encrypt(sk)
+		if err != nil {
+			return nil, err
+		}
+		raw.SendKeyCiphertext = cipherText
+		raw.SendKeyHint = MaskSecret(sk)
+	}
+
+	tags, err := notify.NormalizeTags(in.Tags)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidArgument, err)
+	}
+	consoleURL := strings.TrimRight(strings.TrimSpace(in.ConsoleURL), "/")
+	if consoleURL != "" {
+		if _, ok := notify.IsPublicHTTPSURL(consoleURL); !ok {
+			return nil, fmt.Errorf("%w: 控制台外网地址必须使用公网 HTTPS（不允许 localhost 或私网 IP）", ErrInvalidArgument)
+		}
+	}
+
+	cooldown := in.RepeatCooldownMinutes
+	if cooldown <= 0 {
+		cooldown = 360
+	}
+	actionEnabled := in.ActionMotionEnabled
+	onLow := in.NotifyOnBalanceLow
+	onEmpty := in.NotifyOnBalanceEmpty
+	onError := in.NotifyOnBalanceError
+	onRecovered := in.NotifyOnBalanceRecovered
+
+	raw.Enabled = in.Enabled
+	raw.Endpoint = strings.TrimRight(strings.TrimSpace(in.Endpoint), "/")
+	raw.Tags = tags
+	raw.ConsoleURL = consoleURL
+	raw.ActionMotionEnabled = &actionEnabled
+	raw.RepeatCooldownMinutes = cooldown
+	raw.NotifyOnBalanceLow = &onLow
+	raw.NotifyOnBalanceEmpty = &onEmpty
+	raw.NotifyOnBalanceError = &onError
+	raw.NotifyOnBalanceRecovered = &onRecovered
+
+	now := time.Now().UTC()
+	if err := s.saveStoredServerChanMax(ctx, raw, now); err != nil {
+		return nil, err
+	}
+	out, err := s.toServerChanMaxDomain(raw, now, "")
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *Store) UpdateServerChanMaxDeliveryState(ctx context.Context, pushID string, pushedAt time.Time, errMsg string) error {
+	raw, _, _, err := s.loadStoredServerChanMax(ctx)
+	if err != nil {
+		return err
+	}
+	if pushedAt.IsZero() {
+		pushedAt = time.Now().UTC()
+	} else {
+		pushedAt = pushedAt.UTC()
+	}
+	raw.LastPushAt = &pushedAt
+	if id := strings.TrimSpace(pushID); id != "" {
+		raw.LastPushID = id
+	}
+	raw.LastError = strings.TrimSpace(errMsg)
+	return s.saveStoredServerChanMax(ctx, raw, time.Now().UTC())
 }
