@@ -2575,3 +2575,72 @@ func TestAdmin_BalanceChecksAndServerChanMaxSettings(t *testing.T) {
 		t.Fatalf("expected 1 test HTTP delivery, got %d", len(scmaxPayloads))
 	}
 }
+
+func TestHandleSSE_ExitsImmediatelyOnServerShutdown(t *testing.T) {
+	fastParams := &argon2id.Params{Memory: 8 * 1024, Iterations: 1, Parallelism: 1, SaltLength: 16, KeyLength: 32}
+	authMgr, err := NewAuthManagerWithParams("sse-pass", []byte("0123456789abcdef0123456789abcdef"), time.Hour, fastParams)
+	if err != nil {
+		t.Fatalf("NewAuthManager: %v", err)
+	}
+
+	srv := NewServer(Dependencies{
+		Version:     "0.1.0",
+		Auth:        authMgr,
+		Store:       newFakeStore(),
+		SSEInterval: 10 * time.Second,
+	})
+	root := chi.NewRouter()
+	root.Mount("/api/admin", srv.Handler())
+
+	ts := httptest.NewUnstartedServer(root)
+	ts.Config.RegisterOnShutdown(srv.Shutdown)
+	ts.Start()
+	defer ts.Close()
+
+	loginReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/auth/login", strings.NewReader(`{"password":"sse-pass"}`))
+	if err != nil {
+		t.Fatalf("new login req: %v", err)
+	}
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginResp, err := ts.Client().Do(loginReq)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	cookies := loginResp.Cookies()
+	_ = loginResp.Body.Close()
+	if len(cookies) == 0 {
+		t.Fatal("expected session cookie from login")
+	}
+
+	sseReq, err := http.NewRequest(http.MethodGet, ts.URL+"/api/admin/events", nil)
+	if err != nil {
+		t.Fatalf("new sse req: %v", err)
+	}
+	sseReq.AddCookie(cookies[0])
+	sseResp, err := ts.Client().Do(sseReq)
+	if err != nil {
+		t.Fatalf("open sse: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	reader := bufio.NewReader(sseResp.Body)
+	firstLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read first SSE line: %v", err)
+	}
+	if !strings.HasPrefix(firstLine, "data: ") {
+		t.Fatalf("expected initial SSE data frame, got %q", firstLine)
+	}
+
+	// Trigger graceful HTTP shutdown with a tight 1s budget (well under the 15s grace period);
+	// HandleSSE must return immediately via srv.Shutdown() without hitting context.DeadlineExceeded.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := ts.Config.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("expected clean graceful HTTP shutdown with open SSE client, got err=%v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("expected instant SSE shutdown (<500ms), took %s", elapsed)
+	}
+}

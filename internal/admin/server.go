@@ -11,6 +11,7 @@ import (
 	"github.com/yreidev/vernier/internal/upstreamsync"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -185,6 +186,8 @@ type Server struct {
 	updater              UpdaterService
 	sseInterval          time.Duration
 	nowFn                func() time.Time
+	shutdownCh           chan struct{}
+	shutdownOnce         sync.Once
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -254,7 +257,21 @@ func NewServer(deps Dependencies) *Server {
 		updater:              deps.Updater,
 		sseInterval:          sseInterval,
 		nowFn:                nowFn,
+		shutdownCh:           make(chan struct{}),
 	}
+}
+
+// Shutdown signals long-lived admin streams (such as GET /api/admin/events SSE)
+// to exit cleanly so http.Server.Shutdown does not stall until its grace deadline.
+func (s *Server) Shutdown() {
+	if s == nil {
+		return
+	}
+	s.shutdownOnce.Do(func() {
+		if s.shutdownCh != nil {
+			close(s.shutdownCh)
+		}
+	})
 }
 
 // Handler builds a chi.Router serving all /api/admin endpoints (OpenAPI + SSE) with session auth protection.

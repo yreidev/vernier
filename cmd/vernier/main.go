@@ -75,6 +75,7 @@ type application struct {
 	prober        *health.Prober
 	syncScheduler *upstreamsync.Scheduler
 	updater       *selfupdate.Manager
+	adminSrv      *admin.Server
 	restartCh     chan int
 	router        chi.Router
 
@@ -344,6 +345,7 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 		prober:        prober,
 		syncScheduler: syncSched,
 		updater:       updateMgr,
+		adminSrv:      adminSrv,
 		restartCh:     restartCh,
 		router:        root,
 	}, nil
@@ -769,6 +771,9 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 		// WriteTimeout is intentionally 0 to allow long-lived SSE LLM streams.
 	}
+	if app.adminSrv != nil {
+		httpSrv.RegisterOnShutdown(app.adminSrv.Shutdown)
+	}
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -803,6 +808,9 @@ func main() {
 	httpShutdownTimeout := 20 * time.Second
 	if restartCode != 0 {
 		httpShutdownTimeout = time.Duration(selfupdate.DefaultGraceSec) * time.Second
+	}
+	if app.adminSrv != nil {
+		app.adminSrv.Shutdown()
 	}
 	httpShutdownCtx, httpShutdownCancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 	if err := httpSrv.Shutdown(httpShutdownCtx); err != nil {

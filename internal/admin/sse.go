@@ -17,6 +17,14 @@ const (
 // and named `topology` RoutingTopologyResponse events (1s cadence while traffic is in flight,
 // 2s when idle).
 func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
+	if s.shutdownCh != nil {
+		select {
+		case <-s.shutdownCh:
+			return
+		default:
+		}
+	}
+
 	windowMinutes := 60
 	if raw := r.URL.Query().Get("windowMinutes"); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil {
@@ -86,6 +94,8 @@ func (s *Server) HandleSSE(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.shutdownCh:
 			return
 		case <-timer.C:
 			busy, ok = push()
