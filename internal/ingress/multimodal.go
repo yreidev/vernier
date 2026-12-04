@@ -21,28 +21,10 @@ import (
 
 const realtimeInsecureKeyPrefix = "openai-insecure-api-key."
 
-// RawExecRequest carries validated multimodal HTTP or Realtime WebSocket request state into the engine.
-type RawExecRequest struct {
-	RequestID            string
-	ClientKey            *domain.ClientKey
-	ClientAgent          string
-	Group                *domain.RouteGroup
-	InboundProtocol      domain.Protocol
-	RequestedModel       string
-	Operation            string
-	ContentType          string
-	RawBody              []byte
-	Headers              http.Header
-	Query                url.Values
-	Candidates           []domain.Candidate
-	EstimatedInputTokens int
-	Seed                 string
-}
-
 // RawExecutor executes multimodal HTTP relays and bidirectional Realtime WebSocket sessions.
 type RawExecutor interface {
-	ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawExecRequest) ExecResult
-	ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *http.Request, req RawExecRequest) ExecResult
+	ExecuteRaw(ctx context.Context, w http.ResponseWriter, req domain.RawExecRequest) domain.ExecResult
+	ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *http.Request, req domain.RawExecRequest) domain.ExecResult
 }
 
 func (h *Handler) mountMultimodal(r chi.Router) {
@@ -196,7 +178,7 @@ func (h *Handler) handleRawMultimodal(w http.ResponseWriter, r *http.Request, op
 		return
 	}
 
-	res := h.rawExecutor.ExecuteRaw(r.Context(), w, RawExecRequest{
+	res := h.rawExecutor.ExecuteRaw(r.Context(), w, domain.RawExecRequest{
 		RequestID:            meta.reqID,
 		ClientKey:            clientKey,
 		ClientAgent:          meta.clientAgent,
@@ -220,7 +202,7 @@ func (h *Handler) handleRawMultimodal(w http.ResponseWriter, r *http.Request, op
 		}
 	}
 
-	h.recordRawExecLog(meta, clientKey, group, requestedModel, candidates, &shape, res)
+	h.recordExecResultLog(meta, clientKey, group, requestedModel, candidates, &shape, res)
 }
 
 func (h *Handler) handleRealtimeWS(w http.ResponseWriter, r *http.Request) {
@@ -284,7 +266,7 @@ func (h *Handler) handleRealtimeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := h.rawExecutor.ProxyRealtimeWS(r.Context(), w, r, RawExecRequest{
+	res := h.rawExecutor.ProxyRealtimeWS(r.Context(), w, r, domain.RawExecRequest{
 		RequestID:       meta.reqID,
 		ClientKey:       clientKey,
 		ClientAgent:     meta.clientAgent,
@@ -308,85 +290,7 @@ func (h *Handler) handleRealtimeWS(w http.ResponseWriter, r *http.Request) {
 	shape := &domain.RequestShapeSummary{
 		Stream: true,
 	}
-	h.recordRawExecLog(meta, clientKey, group, requestedModel, candidates, shape, res)
-}
-
-func (h *Handler) recordRawExecLog(
-	meta ingressMeta,
-	clientKey *domain.ClientKey,
-	group *domain.RouteGroup,
-	requestedModel string,
-	candidates []domain.Candidate,
-	fallbackShape *domain.RequestShapeSummary,
-	res ExecResult,
-) {
-	totalMs := res.TotalMs
-	if totalMs <= 0 {
-		totalMs = nonNegativeMs(h.nowFn().Sub(meta.startedAt))
-	}
-
-	groupID := res.GroupID
-	if groupID == "" && group != nil {
-		groupID = group.ID
-	}
-	strategy := res.RoutingStrategy
-	if strategy == "" && group != nil {
-		strategy = group.RoutingStrategy
-	}
-	upstreamModel := res.UpstreamModel
-	if upstreamModel == "" {
-		upstreamModel = requestedModel
-	}
-
-	costUSD := res.EstimatedCostUSD
-	if costUSD == 0 && (res.InputTokens > 0 || res.OutputTokens > 0 || res.CacheReadTokens > 0 || res.CacheWriteTokens > 0) {
-		costUSD = h.estimateCostUSD(upstreamModel, res.UpstreamKeyID, candidates, res.InputTokens, res.OutputTokens, res.CacheReadTokens, res.CacheWriteTokens)
-	}
-
-	attempts := res.Attempts
-	if attempts <= 0 && len(res.AttemptTrail) > 0 {
-		attempts = len(res.AttemptTrail)
-	}
-
-	logShape := res.RequestShape
-	if logShape == nil {
-		logShape = fallbackShape
-	}
-
-	h.recordLog(domain.RequestLog{
-		ID:               meta.reqID,
-		CreatedAt:        meta.startedAt.UTC(),
-		ClientKeyID:      clientKey.ID,
-		ClientAgent:      meta.clientAgent,
-		Operation:        meta.operation,
-		RejectStage:      res.RejectStage,
-		GroupID:          groupID,
-		RoutingStrategy:  strategy,
-		InboundProtocol:  meta.proto,
-		UpstreamProtocol: res.UpstreamProtocol,
-		IsPassthrough:    res.IsPassthrough,
-		RequestedModel:   requestedModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamID:       res.UpstreamID,
-		UpstreamKeyID:    res.UpstreamKeyID,
-		StatusCode:       res.StatusCode,
-		ErrorClass:       res.ErrorClass,
-		ErrorMessage:     domain.TruncateUTF8Bytes(res.ErrorMessage, maxErrorMessageLen),
-		Attempts:         attempts,
-		Hedged:           res.Hedged,
-		HedgeWon:         res.HedgeWon,
-		CacheAffinityHit: res.CacheAffinityHit,
-		TTFTMs:           res.TTFTMs,
-		TotalMs:          totalMs,
-		InputTokens:      res.InputTokens,
-		OutputTokens:     res.OutputTokens,
-		CacheReadTokens:  res.CacheReadTokens,
-		CacheWriteTokens: res.CacheWriteTokens,
-		EstimatedCostUSD: costUSD,
-		RequestShape:     logShape,
-		ScoreTrace:       res.ScoreTrace,
-		AttemptTrail:     res.AttemptTrail,
-	})
+	h.recordExecResultLog(meta, clientKey, group, requestedModel, candidates, shape, res)
 }
 
 // ExtractRealtimeToken extracts a downstream API key from Realtime WebSocket requests:

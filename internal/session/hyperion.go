@@ -58,20 +58,6 @@ func NormalizeVendor(vendor string) string {
 	}
 }
 
-// VendorFromProtocol derives the vendor family from a domain.Protocol.
-func VendorFromProtocol(p domain.Protocol) string {
-	switch p {
-	case domain.ProtocolAnthropic:
-		return "anthropic"
-	case domain.ProtocolOpenAIChat, domain.ProtocolOpenAIResponses:
-		return "openai"
-	case domain.ProtocolGemini:
-		return "gemini"
-	default:
-		return "default"
-	}
-}
-
 // Retention computes the estimated vendor KV cache retention probability
 // q_vendor(idle) in [0, 1].
 //   - Anthropic follows the 5-minute cliff curve (270s=0.78 -> 330s=0.45 -> 420s=0.20),

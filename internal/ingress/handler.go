@@ -40,64 +40,9 @@ type FingerprintExtractor func(protocol domain.Protocol, rawBody []byte) Fingerp
 // OfflineTokenCounter estimates Anthropic input tokens locally when no isomorphic upstream is available.
 type OfflineTokenCounter func(rawBody []byte) int
 
-// ExecRequest carries all validated data-plane request context into the forwarding engine.
-type ExecRequest struct {
-	RequestID            string
-	ClientKey            *domain.ClientKey
-	ClientAgent          string
-	Group                *domain.RouteGroup
-	InboundProtocol      domain.Protocol
-	Operation            string
-	RequestedModel       string
-	Stream               bool
-	GeminiAction         string
-	RawBody              []byte
-	InboundHeaders       http.Header
-	Candidates           []domain.Candidate
-	ExplicitSessionID    string
-	PreviousResponseID   string
-	ChainFingerprints    []string
-	EstimatedInputTokens int
-	ExtendedCache1h      bool
-	ContextCompacted     bool
-	RequiredCapabilities []domain.Capability
-	RequestShape         *domain.RequestShapeSummary
-}
-
-// ExecResult summarizes execution outcomes, usage, attempts, and score traces for request logging.
-type ExecResult struct {
-	ClientAgent      string
-	Operation        string
-	RejectStage      string
-	GroupID          string
-	RoutingStrategy  domain.RoutingStrategy
-	UpstreamProtocol domain.Protocol
-	IsPassthrough    bool
-	UpstreamID       string
-	UpstreamKeyID    string
-	UpstreamModel    string
-	StatusCode       int
-	ErrorClass       domain.ErrorClass
-	ErrorMessage     string
-	Attempts         int
-	Hedged           bool
-	HedgeWon         bool
-	CacheAffinityHit bool
-	TTFTMs           int64
-	TotalMs          int64
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	EstimatedCostUSD float64
-	RequestShape     *domain.RequestShapeSummary
-	ScoreTrace       []domain.CandidateScoreTrace
-	AttemptTrail     []domain.AttemptRecord
-}
-
 // Executor executes a planned data-plane request with failover, ContentGate, and optional hedging.
 type Executor interface {
-	Execute(ctx context.Context, w http.ResponseWriter, req ExecRequest) ExecResult
+	Execute(ctx context.Context, w http.ResponseWriter, req domain.ExecRequest) domain.ExecResult
 }
 
 // CountTokensForwarder optionally forwards POST /v1/messages/count_tokens directly to an Anthropic upstream.
@@ -214,7 +159,7 @@ func (h *Handler) rejectAndLog(
 	message string,
 ) {
 	setRequestIDHeaders(w, meta.reqID)
-	writeProtocolError(w, meta.proto, status, errType, message)
+	protocol.WriteError(w, meta.proto, status, errType, message)
 
 	rec := domain.RequestLog{
 		ID:              meta.reqID,
@@ -342,27 +287,42 @@ func (h *Handler) handleForward(w http.ResponseWriter, r *http.Request, proto do
 		return
 	}
 
-	execReq := ExecRequest{
-		RequestID:            meta.reqID,
-		ClientKey:            clientKey,
-		ClientAgent:          meta.clientAgent,
-		Group:                group,
-		InboundProtocol:      proto,
-		Operation:            operation,
-		RequestedModel:       requestedModel,
-		Stream:               isStream,
-		GeminiAction:         geminiAction,
-		RawBody:              body,
-		InboundHeaders:       sanitizeForwardHeaders(r.Header),
-		Candidates:           candidates,
-		ExplicitSessionID:    explicitSessionID,
-		PreviousResponseID:   fp.PreviousResponseID,
-		ChainFingerprints:    fp.ChainFingerprints,
+	vendor := domain.VendorFromProtocol(proto)
+	if h.routing != nil {
+		if price := h.routing.MatchPrice(requestedModel); price.Vendor != "" {
+			vendor = price.Vendor
+		}
+	}
+
+	execReq := domain.ExecRequest{
+		RequestID:       meta.reqID,
+		ClientKey:       clientKey,
+		ClientAgent:     meta.clientAgent,
+		Group:           group,
+		InboundProtocol: proto,
+		Operation:       operation,
+		RequestedModel:  requestedModel,
+		Stream:          isStream,
+		GeminiAction:    geminiAction,
+		RawBody:         body,
+		Headers:         sanitizeForwardHeaders(r.Header),
+		Candidates:      candidates,
+		AffinityLookup: domain.AffinityLookup{
+			ScopeID:              clientKey.ID + ":" + group.ID + ":" + requestedModel,
+			ExplicitSessionID:    explicitSessionID,
+			PreviousResponseID:   fp.PreviousResponseID,
+			Vendor:               vendor,
+			Model:                requestedModel,
+			ChainFingerprints:    fp.ChainFingerprints,
+			EstimatedInputTokens: estTokens,
+			ExtendedCache1h:      fp.ExtendedCache1h,
+			ContextCompacted:     fp.ContextCompacted,
+		},
 		EstimatedInputTokens: estTokens,
-		ExtendedCache1h:      fp.ExtendedCache1h,
-		ContextCompacted:     fp.ContextCompacted,
 		RequiredCapabilities: shape.Capabilities,
 		RequestShape:         &shape,
+		Seed:                 meta.reqID,
+		ManageClientLease:    false,
 	}
 
 	res := h.executor.Execute(r.Context(), w, execReq)
@@ -374,73 +334,7 @@ func (h *Handler) handleForward(w http.ResponseWriter, r *http.Request, proto do
 		}
 	}
 
-	totalMs := res.TotalMs
-	if totalMs <= 0 {
-		totalMs = nonNegativeMs(h.nowFn().Sub(meta.startedAt))
-	}
-
-	groupID := res.GroupID
-	if groupID == "" {
-		groupID = group.ID
-	}
-	strategy := res.RoutingStrategy
-	if strategy == "" {
-		strategy = group.RoutingStrategy
-	}
-	upstreamModel := res.UpstreamModel
-	if upstreamModel == "" {
-		upstreamModel = requestedModel
-	}
-
-	costUSD := res.EstimatedCostUSD
-	if costUSD == 0 && (res.InputTokens > 0 || res.OutputTokens > 0 || res.CacheReadTokens > 0 || res.CacheWriteTokens > 0) {
-		costUSD = h.estimateCostUSD(upstreamModel, res.UpstreamKeyID, candidates, res.InputTokens, res.OutputTokens, res.CacheReadTokens, res.CacheWriteTokens)
-	}
-
-	attempts := res.Attempts
-	if attempts <= 0 && len(res.AttemptTrail) > 0 {
-		attempts = len(res.AttemptTrail)
-	}
-
-	logShape := res.RequestShape
-	if logShape == nil {
-		logShape = &shape
-	}
-
-	h.recordLog(domain.RequestLog{
-		ID:               meta.reqID,
-		CreatedAt:        meta.startedAt.UTC(),
-		ClientKeyID:      clientKey.ID,
-		ClientAgent:      meta.clientAgent,
-		Operation:        operation,
-		RejectStage:      res.RejectStage,
-		GroupID:          groupID,
-		RoutingStrategy:  strategy,
-		InboundProtocol:  proto,
-		UpstreamProtocol: res.UpstreamProtocol,
-		IsPassthrough:    res.IsPassthrough,
-		RequestedModel:   requestedModel,
-		UpstreamModel:    upstreamModel,
-		UpstreamID:       res.UpstreamID,
-		UpstreamKeyID:    res.UpstreamKeyID,
-		StatusCode:       res.StatusCode,
-		ErrorClass:       res.ErrorClass,
-		ErrorMessage:     domain.TruncateUTF8Bytes(res.ErrorMessage, maxErrorMessageLen),
-		Attempts:         attempts,
-		Hedged:           res.Hedged,
-		HedgeWon:         res.HedgeWon,
-		CacheAffinityHit: res.CacheAffinityHit,
-		TTFTMs:           res.TTFTMs,
-		TotalMs:          totalMs,
-		InputTokens:      res.InputTokens,
-		OutputTokens:     res.OutputTokens,
-		CacheReadTokens:  res.CacheReadTokens,
-		CacheWriteTokens: res.CacheWriteTokens,
-		EstimatedCostUSD: costUSD,
-		RequestShape:     logShape,
-		ScoreTrace:       res.ScoreTrace,
-		AttemptTrail:     res.AttemptTrail,
-	})
+	h.recordExecResultLog(meta, clientKey, group, requestedModel, candidates, &shape, res)
 }
 
 func (h *Handler) handleAnthropicCountTokens(w http.ResponseWriter, r *http.Request) {
@@ -729,7 +623,54 @@ func (h *Handler) readRawBodyBytes(w http.ResponseWriter, r *http.Request, meta 
 	return data, true
 }
 
-func (h *Handler) estimateCostUSD(upstreamModel, keyID string, candidates []domain.Candidate, inTok, outTok, cacheRead, cacheWrite int64) float64 {
+func (h *Handler) recordExecResultLog(
+	meta ingressMeta,
+	clientKey *domain.ClientKey,
+	group *domain.RouteGroup,
+	requestedModel string,
+	candidates []domain.Candidate,
+	fallbackShape *domain.RequestShapeSummary,
+	res domain.ExecResult,
+) {
+	rec := res.ToRequestLog(meta.reqID, clientKey.ID, meta.startedAt.UTC())
+	if rec.ClientAgent == "" {
+		rec.ClientAgent = meta.clientAgent
+	}
+	if rec.Operation == "" {
+		rec.Operation = meta.operation
+	}
+	if rec.InboundProtocol == "" {
+		rec.InboundProtocol = meta.proto
+	}
+	if rec.RequestedModel == "" {
+		rec.RequestedModel = requestedModel
+	}
+	if rec.TotalMs <= 0 {
+		rec.TotalMs = nonNegativeMs(h.nowFn().Sub(meta.startedAt))
+	}
+	if rec.GroupID == "" && group != nil {
+		rec.GroupID = group.ID
+	}
+	if rec.RoutingStrategy == "" && group != nil {
+		rec.RoutingStrategy = group.RoutingStrategy
+	}
+	if rec.UpstreamModel == "" {
+		rec.UpstreamModel = requestedModel
+	}
+	if rec.EstimatedCostUSD == 0 && (rec.InputTokens > 0 || rec.OutputTokens > 0 || rec.CacheReadTokens > 0 || rec.CacheWriteTokens > 0) {
+		rec.EstimatedCostUSD = h.estimateCostUSD(rec.UpstreamModel, rec.UpstreamKeyID, res.UpstreamProtocol, candidates, rec.InputTokens, rec.OutputTokens, rec.CacheReadTokens, rec.CacheWriteTokens)
+	}
+	if rec.Attempts <= 0 && len(rec.AttemptTrail) > 0 {
+		rec.Attempts = len(rec.AttemptTrail)
+	}
+	if rec.RequestShape == nil {
+		rec.RequestShape = fallbackShape
+	}
+	rec.ErrorMessage = domain.TruncateUTF8Bytes(rec.ErrorMessage, maxErrorMessageLen)
+	h.recordLog(rec)
+}
+
+func (h *Handler) estimateCostUSD(upstreamModel, keyID string, upstreamProto domain.Protocol, candidates []domain.Candidate, inTok, outTok, cacheRead, cacheWrite int64) float64 {
 	if h.routing == nil {
 		return 0
 	}
@@ -743,14 +684,13 @@ func (h *Handler) estimateCostUSD(upstreamModel, keyID string, candidates []doma
 			if c.CostMultiplier > 0 {
 				mult = c.CostMultiplier
 			}
+			if upstreamProto == "" && c.Upstream != nil {
+				upstreamProto = c.Upstream.Protocol
+			}
 			break
 		}
 	}
-	inputCost := float64(inTok) * price.InputPerMillion
-	cacheReadCost := float64(cacheRead) * price.InputPerMillion * price.CacheReadRatio
-	cacheWriteCost := float64(cacheWrite) * price.InputPerMillion * price.CacheWriteRatio
-	outputCost := float64(outTok) * price.OutputPerMillion
-	return ((inputCost + cacheReadCost + cacheWriteCost + outputCost) / 1_000_000.0) * mult
+	return domain.EstimateCostUSD(upstreamProto, price, mult, inTok, outTok, cacheRead, cacheWrite)
 }
 
 func (h *Handler) recordLog(rec domain.RequestLog) {
@@ -962,54 +902,6 @@ func matchModelAllowlist(allowlist []string, model string) bool {
 		}
 	}
 	return false
-}
-
-func writeProtocolError(w http.ResponseWriter, proto domain.Protocol, status int, errType, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	switch proto {
-	case domain.ProtocolAnthropic:
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"type": "error",
-			"error": map[string]any{
-				"type":    errType,
-				"message": message,
-			},
-		})
-	case domain.ProtocolGemini:
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": map[string]any{
-				"code":    status,
-				"message": message,
-				"status":  geminiStatusFromHTTP(status),
-			},
-		})
-	default:
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error": map[string]any{
-				"message": message,
-				"type":    errType,
-				"code":    errType,
-			},
-		})
-	}
-}
-
-func geminiStatusFromHTTP(status int) string {
-	switch status {
-	case http.StatusUnauthorized:
-		return "UNAUTHENTICATED"
-	case http.StatusForbidden:
-		return "PERMISSION_DENIED"
-	case http.StatusNotFound:
-		return "NOT_FOUND"
-	case http.StatusTooManyRequests:
-		return "RESOURCE_EXHAUSTED"
-	case http.StatusBadRequest:
-		return "INVALID_ARGUMENT"
-	default:
-		return "UNAVAILABLE"
-	}
 }
 
 func fallbackByteTokenEstimate(body []byte) int {

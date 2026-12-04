@@ -1131,7 +1131,7 @@ func computeEffectiveCacheRate(ev *evaluatedCandidate, sticky *domain.AffinityMa
 	// Switching away from a warm incumbent drops this turn's cache hit rate to cold baseline.
 	vendor := session.NormalizeVendor(ev.cand.Price.Vendor)
 	if vendor == "default" && ev.cand.Upstream != nil {
-		vendor = session.VendorFromProtocol(ev.cand.Upstream.Protocol)
+		vendor = domain.VendorFromProtocol(ev.cand.Upstream.Protocol)
 	}
 	switch vendor {
 	case "openai":
@@ -1156,7 +1156,7 @@ func computeEffectivePricePerM(cand domain.Candidate, mult, cacheHitRate float64
 	if readRatio <= 0 || readRatio > 1.0 {
 		vendor := session.NormalizeVendor(cand.Price.Vendor)
 		if vendor == "default" && cand.Upstream != nil {
-			vendor = session.VendorFromProtocol(cand.Upstream.Protocol)
+			vendor = domain.VendorFromProtocol(cand.Upstream.Protocol)
 		}
 		switch vendor {
 		case "anthropic":

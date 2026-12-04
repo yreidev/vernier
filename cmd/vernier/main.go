@@ -255,14 +255,13 @@ func buildApplication(ctx context.Context, cfg *config.Config) (*application, er
 		Updater:              updateMgr,
 	})
 
-	execAdapter := &ingressExecutorAdapter{engine: engine, routing: routingMgr}
 	ingressHandler := ingress.NewHandler(ingress.Config{
 		Routing:              routingMgr,
 		Inflight:             inflightProv,
 		RateLimiter:          rateProv,
-		Executor:             execAdapter,
-		RawExecutor:          execAdapter,
-		CountTokensForwarder: execAdapter,
+		Executor:             engine,
+		RawExecutor:          engine,
+		CountTokensForwarder: engine,
 		FingerprintExtractor: func(proto domain.Protocol, rawBody []byte) ingress.FingerprintResult {
 			chain, estTokens, ext1h, compacted, prevRespID := session.ExtractFingerprint(proto, rawBody)
 			return ingress.FingerprintResult{

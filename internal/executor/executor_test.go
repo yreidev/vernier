@@ -296,7 +296,7 @@ func TestINV_GATE_01_03_Fake200EmptyStreamAndEmbeddedErrorFailover(t *testing.T)
 		eng := NewEngine(EngineDeps{Health: tr, Inflight: inf})
 
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group: &domain.RouteGroup{
 				ID:                    "g1",
 				MaxSwitches:           2,
@@ -348,7 +348,7 @@ func TestINV_GATE_01_03_Fake200EmptyStreamAndEmbeddedErrorFailover(t *testing.T)
 
 		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight()})
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group: &domain.RouteGroup{
 				ID:                    "g1",
 				MaxSwitches:           2,
@@ -397,7 +397,7 @@ func TestINV_GATE_01_03_Fake200EmptyStreamAndEmbeddedErrorFailover(t *testing.T)
 		tr := health.NewTracker()
 		eng := NewEngine(EngineDeps{Health: tr, Inflight: newMockInflight()})
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 2, FirstContentTimeoutMs: 2000},
 			InboundProtocol: domain.ProtocolAnthropic,
 			RequestedModel:  "claude-sonnet-4",
@@ -448,7 +448,7 @@ func TestINV_GATE_04_NativeKeepalive(t *testing.T) {
 		eng := NewEngine(EngineDeps{Gate: gate, Health: health.NewTracker(), Inflight: newMockInflight()})
 
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 			InboundProtocol: proto,
 			RequestedModel:  "test-model",
@@ -520,7 +520,7 @@ func TestINV_EXEC_01_GlobalRetryStormBudget(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			rec := newTrackingRecorder()
-			eng.Execute(context.Background(), rec, ExecRequest{
+			eng.Execute(context.Background(), rec, domain.ExecRequest{
 				Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 3, FirstContentTimeoutMs: 2000},
 				InboundProtocol: domain.ProtocolOpenAIChat,
 				RequestedModel:  "gpt-5",
@@ -587,7 +587,7 @@ func TestINV_EXEC_02_03_HedgeRacingCancelsStalledLoserAndZeroLeaks(t *testing.T)
 
 	rec := newTrackingRecorder()
 	clientKey := &domain.ClientKey{ID: "ck-1", MaxConcurrency: 2, Enabled: true}
-	res := eng.Execute(context.Background(), rec, ExecRequest{
+	res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 		ClientKey:         clientKey,
 		ManageClientLease: true,
 		Group: &domain.RouteGroup{
@@ -672,7 +672,7 @@ func TestINV_EXEC_03_ClientDisconnectReleasesInflight(t *testing.T) {
 	}()
 
 	rec := newTrackingRecorder()
-	eng.Execute(ctx, rec, ExecRequest{
+	eng.Execute(ctx, rec, domain.ExecRequest{
 		ClientKey:         &domain.ClientKey{ID: "ck-disc", MaxConcurrency: 1, Enabled: true},
 		ManageClientLease: true,
 		Group:             &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
@@ -769,7 +769,7 @@ func TestEngineSyncModelsProbeKeyCrossProtoAndCountTokens(t *testing.T) {
 	recCross := newTrackingRecorder()
 	crossCand := makeCandidate("u-oai-s", "k-oai-s", oaiStreamSrv.URL, domain.ProtocolOpenAIChat, "gpt-5")
 	crossCand.IsPassthrough = false
-	resCross := eng.Execute(context.Background(), recCross, ExecRequest{
+	resCross := eng.Execute(context.Background(), recCross, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", AllowCrossProtocol: true, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolAnthropic,
 		RequestedModel:  "claude-sonnet-4",
@@ -790,7 +790,7 @@ func TestEngineSyncModelsProbeKeyCrossProtoAndCountTokens(t *testing.T) {
 	defer respSrv.Close()
 
 	recResp := newTrackingRecorder()
-	resResp := eng.Execute(context.Background(), recResp, ExecRequest{
+	resResp := eng.Execute(context.Background(), recResp, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", StickyEnabled: true, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIResponses,
 		RequestedModel:  "gpt-5",
@@ -805,7 +805,7 @@ func TestEngineSyncModelsProbeKeyCrossProtoAndCountTokens(t *testing.T) {
 
 	// 5. Offline count_tokens fallback when no candidates exist.
 	recTok := newTrackingRecorder()
-	resTok := eng.Execute(context.Background(), recTok, ExecRequest{
+	resTok := eng.Execute(context.Background(), recTok, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1"},
 		InboundProtocol: domain.ProtocolAnthropic,
 		RequestedModel:  "claude-sonnet-4",
@@ -1229,7 +1229,7 @@ func TestPhaseD_ErrorRulePassthroughStopAndActions(t *testing.T) {
 
 	eng := NewEngine(EngineDeps{Health: ht, Inflight: newMockInflight(), Routing: rt})
 	rec := newTrackingRecorder()
-	res := eng.Execute(context.Background(), rec, ExecRequest{
+	res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 2, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",
@@ -1283,7 +1283,7 @@ func TestPhaseD_ErrorRulePassthroughStopAndActions(t *testing.T) {
 		},
 	}
 	rec2 := newTrackingRecorder()
-	res2 := eng.Execute(context.Background(), rec2, ExecRequest{
+	res2 := eng.Execute(context.Background(), rec2, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 2, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",
@@ -1364,7 +1364,7 @@ func TestPhaseD_ContextExceededJumpIn_CrossModelFallback_AndGroupSpillover(t *te
 
 	eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight(), Routing: rt})
 	rec := newTrackingRecorder()
-	res := eng.Execute(context.Background(), rec, ExecRequest{
+	res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 		Group:           g1,
 		InboundProtocol: domain.ProtocolAnthropic,
 		RequestedModel:  "claude-sonnet-4",
@@ -1402,7 +1402,7 @@ func TestPhaseD_ContextExceededJumpIn_CrossModelFallback_AndGroupSpillover(t *te
 	rt.candidates[g2.ID+":gpt-5"] = []domain.Candidate{cBackup}
 
 	recSpill := newTrackingRecorder()
-	resSpill := eng.Execute(context.Background(), recSpill, ExecRequest{
+	resSpill := eng.Execute(context.Background(), recSpill, domain.ExecRequest{
 		Group:           g1,
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",
@@ -1430,7 +1430,7 @@ func TestPhaseD_ContextExceededJumpIn_CrossModelFallback_AndGroupSpillover(t *te
 	}
 
 	recDegrade := newTrackingRecorder()
-	resDegrade := eng.Execute(context.Background(), recDegrade, ExecRequest{
+	resDegrade := eng.Execute(context.Background(), recDegrade, domain.ExecRequest{
 		Group:           g1,
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",
@@ -1503,7 +1503,7 @@ func TestPhaseD_SignatureSanitization_ParamHeaderOverrides_RateQueueFlow(t *test
 	})
 
 	rec := newTrackingRecorder()
-	res := eng.Execute(context.Background(), rec, ExecRequest{
+	res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 		RequestID:            "req-phase-d-1",
 		ClientAgent:          "Claude Code",
 		Group:                &domain.RouteGroup{ID: "g1", Name: "Default", MaxSwitches: 1, QueuePolicy: domain.QueuePolicyBlock, QueueMaxSize: 64, QueueTimeoutMs: 500, StickyWaitMs: 300},
@@ -1581,7 +1581,7 @@ func TestPhaseD_SignatureSanitization_ParamHeaderOverrides_RateQueueFlow(t *test
 	}
 	eng2 := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight(), Session: stickySess})
 	recResp := newTrackingRecorder()
-	resResp := eng2.Execute(context.Background(), recResp, ExecRequest{
+	resResp := eng2.Execute(context.Background(), recResp, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", StickyEnabled: true, MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIResponses,
 		RequestedModel:  "gpt-5",
@@ -1629,7 +1629,7 @@ func TestPhaseD_ClientCanceled499_And_StreamAborted(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 	}()
-	resCancel := eng.Execute(ctx, newTrackingRecorder(), ExecRequest{
+	resCancel := eng.Execute(ctx, newTrackingRecorder(), domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",
@@ -1665,7 +1665,7 @@ func TestPhaseD_ClientCanceled499_And_StreamAborted(t *testing.T) {
 	}))
 	defer abortSrv.Close()
 
-	resAbort := eng.Execute(context.Background(), newTrackingRecorder(), ExecRequest{
+	resAbort := eng.Execute(context.Background(), newTrackingRecorder(), domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",
@@ -1708,7 +1708,7 @@ func TestPhaseD_ExecuteRaw_JSONFailover_MultipartAudioRewrite_AndBinarySpeech(t 
 	c2.Key.TPMLimit = 10000
 
 	recEmb := newTrackingRecorder()
-	resEmb := eng.ExecuteRaw(context.Background(), recEmb, RawExecRequest{
+	resEmb := eng.ExecuteRaw(context.Background(), recEmb, domain.RawExecRequest{
 		Group:                &domain.RouteGroup{ID: "g1", MaxSwitches: 2},
 		InboundProtocol:      domain.ProtocolOpenAIChat,
 		RequestedModel:       "text-embedding-3-small",
@@ -1783,7 +1783,7 @@ func TestPhaseD_ExecuteRaw_JSONFailover_MultipartAudioRewrite_AndBinarySpeech(t 
 	_ = mw.Close()
 
 	recAudio := newTrackingRecorder()
-	resAudio := eng.ExecuteRaw(context.Background(), recAudio, RawExecRequest{
+	resAudio := eng.ExecuteRaw(context.Background(), recAudio, domain.RawExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "whisper-alias",
@@ -1818,7 +1818,7 @@ func TestPhaseD_ExecuteRaw_JSONFailover_MultipartAudioRewrite_AndBinarySpeech(t 
 	defer upSpeech.Close()
 
 	recSpeech := newTrackingRecorder()
-	resSpeech := eng.ExecuteRaw(context.Background(), recSpeech, RawExecRequest{
+	resSpeech := eng.ExecuteRaw(context.Background(), recSpeech, domain.RawExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "tts-1",
@@ -1889,9 +1889,9 @@ func TestPhaseD_ProxyRealtimeWS_LoopbackFailoverAndZeroLeak(t *testing.T) {
 		FlowObserver: flow,
 	})
 
-	resultCh := make(chan ExecResult, 1)
+	resultCh := make(chan domain.ExecResult, 1)
 	gatewaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res := eng.ProxyRealtimeWS(r.Context(), w, r, RawExecRequest{
+		res := eng.ProxyRealtimeWS(r.Context(), w, r, domain.RawExecRequest{
 			RequestID:       "ws-req-1",
 			ClientAgent:     "RealtimeSDK",
 			Group:           &domain.RouteGroup{ID: "g-rt", Name: "Realtime", MaxSwitches: 2},
@@ -1950,7 +1950,7 @@ func TestPhaseD_ProxyRealtimeWS_LoopbackFailoverAndZeroLeak(t *testing.T) {
 	// Cleanly close client WebSocket.
 	_ = clientConn.Close(websocket.StatusNormalClosure, "done")
 
-	var wsRes ExecResult
+	var wsRes domain.ExecResult
 	select {
 	case wsRes = <-resultCh:
 	case <-time.After(3 * time.Second):
@@ -2012,7 +2012,7 @@ func TestEngine_NonStreamCodexSynthesisAndBridgeTranslation(t *testing.T) {
 		cand.IsPassthrough = false
 
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 			InboundProtocol: domain.ProtocolOpenAIChat,
 			RequestedModel:  "gpt-5",
@@ -2046,7 +2046,7 @@ func TestEngine_NonStreamCodexSynthesisAndBridgeTranslation(t *testing.T) {
 		cand.IsPassthrough = true
 
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 			InboundProtocol: domain.ProtocolOpenAIResponses,
 			RequestedModel:  "gpt-5",
@@ -2085,7 +2085,7 @@ func TestEngine_NonStreamCodexSynthesisAndBridgeTranslation(t *testing.T) {
 		cand.IsPassthrough = false
 
 		rec := newTrackingRecorder()
-		res := eng.Execute(context.Background(), rec, ExecRequest{
+		res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 			Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 			InboundProtocol: domain.ProtocolOpenAIChat,
 			RequestedModel:  "gpt-5",
@@ -2162,7 +2162,7 @@ func TestEngine_FailedExecutionBackfillsUpstreamTarget(t *testing.T) {
 	cand.IsPassthrough = false
 
 	rec := newTrackingRecorder()
-	res := eng.Execute(context.Background(), rec, ExecRequest{
+	res := eng.Execute(context.Background(), rec, domain.ExecRequest{
 		Group:           &domain.RouteGroup{ID: "g1", MaxSwitches: 0, FirstContentTimeoutMs: 2000},
 		InboundProtocol: domain.ProtocolOpenAIChat,
 		RequestedModel:  "gpt-5",

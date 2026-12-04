@@ -2,12 +2,10 @@ package executor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,11 +15,9 @@ import (
 	"github.com/failsafe-go/failsafe-go/budget"
 	"github.com/failsafe-go/failsafe-go/hedgepolicy"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
 	"github.com/yreidev/vernier/internal/domain"
-	"github.com/yreidev/vernier/internal/health"
 	"github.com/yreidev/vernier/internal/protocol"
 )
 
@@ -133,101 +129,22 @@ func (e *Engine) Bridge() *protocol.Bridge {
 	return e.bridge
 }
 
-// ExecRequest contains everything needed to plan and execute one inbound API request.
-type ExecRequest struct {
-	RequestID            string
-	ClientKey            *domain.ClientKey
-	ClientAgent          string
-	Group                *domain.RouteGroup
-	InboundProtocol      domain.Protocol
-	RequestedModel       string
-	Operation            string // "messages" | "count_tokens" | "chat" | "responses" | "generate"
-	Stream               bool
-	RawBody              []byte
-	Headers              http.Header
-	Candidates           []domain.Candidate
-	AffinityLookup       domain.AffinityLookup
-	EstimatedInputTokens int
-	RequiredCapabilities []domain.Capability
-	RequestShape         *domain.RequestShapeSummary
-	Seed                 string
-	// ManageClientLease tells Execute to acquire and defer-release ClientKey concurrency
-	// via InflightProvider.TryAcquireClient. Leave false if ingress already acquired it.
-	ManageClientLease bool
-}
-
-// ExecResult summarizes execution outcome, token usage, cost, traces, and attempt history.
-type ExecResult struct {
-	ClientAgent      string
-	Operation        string
-	RejectStage      string
-	GroupID          string
-	RoutingStrategy  domain.RoutingStrategy
-	InboundProtocol  domain.Protocol
-	UpstreamProtocol domain.Protocol
-	IsPassthrough    bool
-	RequestedModel   string
-	UpstreamModel    string
-	UpstreamID       string
-	UpstreamKeyID    string
-	StatusCode       int
-	ErrorClass       domain.ErrorClass
-	ErrorMessage     string
-	Attempts         int
-	Hedged           bool
-	HedgeWon         bool
-	CacheAffinityHit bool
-	TTFTMs           int64
-	TotalMs          int64
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	EstimatedCostUSD float64
-	ResponseID       string
-	RequestShape     *domain.RequestShapeSummary
-	ScoreTrace       []domain.CandidateScoreTrace
-	AttemptTrail     []domain.AttemptRecord
-	Committed        bool
-	Err              error
-}
-
-// ToRequestLog converts ExecResult into a domain.RequestLog ready for persistence.
-func (r ExecResult) ToRequestLog(id, clientKeyID string, createdAt time.Time) domain.RequestLog {
-	return domain.RequestLog{
-		ID:               id,
-		CreatedAt:        createdAt,
-		ClientKeyID:      clientKeyID,
-		ClientAgent:      r.ClientAgent,
-		Operation:        r.Operation,
-		RejectStage:      r.RejectStage,
-		GroupID:          r.GroupID,
-		RoutingStrategy:  r.RoutingStrategy,
-		InboundProtocol:  r.InboundProtocol,
-		UpstreamProtocol: r.UpstreamProtocol,
-		IsPassthrough:    r.IsPassthrough,
-		RequestedModel:   r.RequestedModel,
-		UpstreamModel:    r.UpstreamModel,
-		UpstreamID:       r.UpstreamID,
-		UpstreamKeyID:    r.UpstreamKeyID,
-		StatusCode:       r.StatusCode,
-		ErrorClass:       r.ErrorClass,
-		ErrorMessage:     r.ErrorMessage,
-		Attempts:         r.Attempts,
-		Hedged:           r.Hedged,
-		HedgeWon:         r.HedgeWon,
-		CacheAffinityHit: r.CacheAffinityHit,
-		TTFTMs:           r.TTFTMs,
-		TotalMs:          r.TotalMs,
-		InputTokens:      r.InputTokens,
-		OutputTokens:     r.OutputTokens,
-		CacheReadTokens:  r.CacheReadTokens,
-		CacheWriteTokens: r.CacheWriteTokens,
-		EstimatedCostUSD: r.EstimatedCostUSD,
-		RequestShape:     r.RequestShape,
-		ScoreTrace:       r.ScoreTrace,
-		AttemptTrail:     r.AttemptTrail,
+// ForwardCountTokens forwards POST /v1/messages/count_tokens directly to isomorphic Anthropic candidates.
+func (e *Engine) ForwardCountTokens(ctx context.Context, w http.ResponseWriter, candidates []domain.Candidate, rawBody []byte, headers http.Header) (bool, error) {
+	if len(candidates) == 0 {
+		return false, nil
 	}
+	res := e.Execute(ctx, w, domain.ExecRequest{
+		InboundProtocol:   domain.ProtocolAnthropic,
+		RequestedModel:    candidates[0].UpstreamModel,
+		Operation:         "count_tokens",
+		Stream:            false,
+		RawBody:           rawBody,
+		Headers:           headers,
+		Candidates:        candidates,
+		ManageClientLease: false,
+	})
+	return res.Committed, res.Err
 }
 
 type attemptOutcome struct {
@@ -264,9 +181,9 @@ func (o *attemptOutcome) Close() {
 // policies, ContentGate pre-commit validation, rate limiting, bounded queuing,
 // cross-key signature sanitization, custom ErrorRules, context/model/group fallbacks,
 // forensics snapshots, and live FlowObserver updates.
-func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecRequest) (res ExecResult) {
+func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req domain.ExecRequest) (res domain.ExecResult) {
 	reqStart := time.Now()
-	res = ExecResult{
+	res = domain.ExecResult{
 		ClientAgent:     req.ClientAgent,
 		Operation:       req.Operation,
 		InboundProtocol: req.InboundProtocol,
@@ -290,102 +207,33 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 	}
 
 	// Live route flow tracking (zero-cost when FlowObserver == nil).
-	flowID := strings.TrimSpace(req.RequestID)
-	if flowID == "" && e.flow != nil {
-		flowID = fmt.Sprintf("req-%d", reqStart.UnixNano())
+	tracker := newFlowTracker(
+		e.flow,
+		req.RequestID,
+		req.ClientAgent,
+		req.Operation,
+		req.RequestedModel,
+		req.InboundProtocol,
+		req.ClientKey,
+		req.Group,
+		reqStart,
+		flowSummaryConfig{
+			FallbackPrefix:  "req",
+			CanceledSummary: "499 · 客户端已取消",
+			CompletedSummary: func(r *domain.ExecResult, _ int64) string {
+				return fmt.Sprintf("%d · 首字 %dms", r.StatusCode, r.TTFTMs)
+			},
+		},
+	)
+	if tracker != nil {
+		defer tracker.Finish(&res)
 	}
-	var flowMu sync.Mutex
-	curFlow := domain.LiveRouteFlow{
-		RequestID:       flowID,
-		ClientAgent:     req.ClientAgent,
-		InboundProtocol: req.InboundProtocol,
-		Operation:       req.Operation,
-		RequestedModel:  req.RequestedModel,
-		State:           "in_flight",
-		StartedAt:       reqStart,
-		UpdatedAt:       reqStart,
-	}
-	if req.ClientKey != nil {
-		curFlow.ClientKeyID = req.ClientKey.ID
-		curFlow.ClientKeyName = req.ClientKey.Name
-	}
-	if req.Group != nil {
-		curFlow.GroupID = req.Group.ID
-		curFlow.GroupName = req.Group.Name
-	}
-	if e.flow != nil {
-		e.flow.OnRequestStart(curFlow)
-		defer func() {
-			flowMu.Lock()
-			finalFlow := curFlow
-			flowMu.Unlock()
-			now := time.Now()
-			finalFlow.UpdatedAt = now
-			finalFlow.ElapsedMs = now.Sub(reqStart).Milliseconds()
-			finalFlow.StatusCode = res.StatusCode
-			finalFlow.TTFTMs = res.TTFTMs
-			finalFlow.StickyHit = res.CacheAffinityHit
-			if res.GroupID != "" {
-				finalFlow.GroupID = res.GroupID
-			}
-			if res.UpstreamID != "" {
-				finalFlow.UpstreamID = res.UpstreamID
-			}
-			if res.UpstreamKeyID != "" {
-				finalFlow.KeyID = res.UpstreamKeyID
-			}
-			if res.UpstreamModel != "" {
-				finalFlow.UpstreamModel = res.UpstreamModel
-			}
-			if res.Attempts > 1 {
-				finalFlow.Switched = true
-			}
-			switch {
-			case res.StatusCode == 499 || res.ErrorClass == domain.ErrClassClientCanceled:
-				finalFlow.State = "canceled"
-				finalFlow.StatusSummary = "499 · 客户端已取消"
-			case res.StatusCode >= 200 && res.StatusCode < 400 && res.ErrorClass == "":
-				finalFlow.State = "completed"
-				finalFlow.StatusSummary = fmt.Sprintf("%d · 首字 %dms", res.StatusCode, res.TTFTMs)
-			default:
-				finalFlow.State = "error"
-				if res.ErrorClass != "" {
-					finalFlow.StatusSummary = fmt.Sprintf("%d · %s", res.StatusCode, res.ErrorClass)
-				} else {
-					finalFlow.StatusSummary = fmt.Sprintf("%d · 执行失败", res.StatusCode)
-				}
-			}
-			e.flow.OnRequestFinish(finalFlow)
-		}()
-	}
-
-	updateFlow := func(fn func(*domain.LiveRouteFlow)) {
-		if e.flow == nil {
-			return
-		}
-		flowMu.Lock()
-		fn(&curFlow)
-		curFlow.UpdatedAt = time.Now()
-		curFlow.ElapsedMs = curFlow.UpdatedAt.Sub(reqStart).Milliseconds()
-		snap := curFlow
-		flowMu.Unlock()
-		e.flow.OnRequestUpdate(snap)
-	}
+	updateFlow := tracker.Update
 
 	// INV-EXEC-03: optional engine-managed downstream ClientKey concurrency lease.
-	if req.ManageClientLease && req.ClientKey != nil && req.ClientKey.MaxConcurrency > 0 && e.inflight != nil {
-		ok, releaseClient := e.inflight.TryAcquireClient(req.ClientKey.ID, req.ClientKey.MaxConcurrency)
-		if !ok {
-			res.StatusCode = http.StatusTooManyRequests
-			res.ErrorClass = domain.ErrClassRateLimit
-			res.ErrorMessage = "client key max concurrency exceeded"
-			res.RejectStage = "client_concurrency"
-			res.TotalMs = time.Since(reqStart).Milliseconds()
-			writeGatewayError(w, req.InboundProtocol, http.StatusTooManyRequests, "rate_limit_error", res.ErrorMessage)
-			res.Committed = true
-			res.Err = errors.New(res.ErrorMessage)
-			return res
-		}
+	if releaseClient, ok := e.acquireClientLease(w, reqStart, req.ManageClientLease, req.ClientKey, req.InboundProtocol, &res); !ok {
+		return res
+	} else if releaseClient != nil {
 		defer releaseClient()
 	}
 
@@ -393,6 +241,24 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 	var stickyMatch *domain.AffinityMatch
 	if e.session != nil && (req.Group == nil || req.Group.StickyEnabled) {
 		lookup := req.AffinityLookup
+		if lookup.ScopeID == "" && (req.ClientKey != nil || req.Group != nil) {
+			var cid, gid string
+			if req.ClientKey != nil {
+				cid = req.ClientKey.ID
+			}
+			if req.Group != nil {
+				gid = req.Group.ID
+			}
+			lookup.ScopeID = cid + ":" + gid + ":" + req.RequestedModel
+		}
+		if lookup.Vendor == "" {
+			lookup.Vendor = domain.VendorFromProtocol(req.InboundProtocol)
+			if e.routing != nil {
+				if price := e.routing.MatchPrice(req.RequestedModel); price.Vendor != "" {
+					lookup.Vendor = price.Vendor
+				}
+			}
+		}
 		if lookup.Model == "" {
 			lookup.Model = req.RequestedModel
 		}
@@ -1256,7 +1122,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 			res.ErrorClass = domain.ErrClassServerOrTransport
 			res.ErrorMessage = "no available upstream candidates"
 			res.TotalMs = time.Since(reqStart).Milliseconds()
-			writeGatewayError(w, req.InboundProtocol, http.StatusServiceUnavailable, "service_unavailable", res.ErrorMessage)
+			protocol.WriteError(w, req.InboundProtocol, http.StatusServiceUnavailable, "service_unavailable", res.ErrorMessage)
 			res.Committed = true
 			res.Err = errors.New(res.ErrorMessage)
 			return res
@@ -1302,7 +1168,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 				status = http.StatusBadGateway
 			}
 			res.StatusCode = status
-			writeGatewayError(w, req.InboundProtocol, status, string(ce.Class), ce.Message)
+			protocol.WriteError(w, req.InboundProtocol, status, string(ce.Class), ce.Message)
 			res.Committed = true
 			return res
 		}
@@ -1311,7 +1177,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 			res.StatusCode = http.StatusServiceUnavailable
 			res.ErrorClass = domain.ErrClassRateLimit
 			res.ErrorMessage = "retry/hedge storm budget exceeded"
-			writeGatewayError(w, req.InboundProtocol, http.StatusServiceUnavailable, "overloaded_error", res.ErrorMessage)
+			protocol.WriteError(w, req.InboundProtocol, http.StatusServiceUnavailable, "overloaded_error", res.ErrorMessage)
 			res.Committed = true
 			return res
 		}
@@ -1323,7 +1189,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 		} else {
 			res.ErrorMessage = "all upstream attempts failed"
 		}
-		writeGatewayError(w, req.InboundProtocol, http.StatusBadGateway, "upstream_error", res.ErrorMessage)
+		protocol.WriteError(w, req.InboundProtocol, http.StatusBadGateway, "upstream_error", res.ErrorMessage)
 		res.Committed = true
 		return res
 	}
@@ -1384,7 +1250,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 				res.ErrorClass = domain.ErrClassServerOrTransport
 				res.ErrorMessage = err.Error()
 				res.Err = err
-				writeGatewayError(w, req.InboundProtocol, http.StatusBadGateway, "translation_error", err.Error())
+				protocol.WriteError(w, req.InboundProtocol, http.StatusBadGateway, "translation_error", err.Error())
 			} else {
 				outBytes = translated
 				usage.Merge(protocol.ExtractUsage(req.InboundProtocol, outBytes))
@@ -1418,18 +1284,12 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 	res.CacheReadTokens = usage.CacheReadTokens
 	res.CacheWriteTokens = usage.CacheWriteTokens
 	res.ResponseID = usage.ResponseID
-	res.EstimatedCostUSD = estimateCostUSD(winner.cand, usage)
+	res.EstimatedCostUSD = candidateCostUSD(winner.cand, usage)
 	res.Err = relayErr
 
 	// Reconcile actual token usage against pre-reserved TPM estimate.
-	if e.rateLimiter != nil && winner.rateReserved && winner.cand.Key != nil {
-		actualTokens := int(usage.InputTokens + usage.OutputTokens)
-		if actualTokens > 0 {
-			delta := actualTokens - winner.reservedTokens
-			if delta != 0 {
-				e.rateLimiter.ReconcileTokens("upstream_key", winner.cand.Key.ID, delta)
-			}
-		}
+	if winner.cand.Key != nil {
+		e.reconcileUpstreamTokens(winner.cand.Key.ID, winner.rateReserved, winner.reservedTokens, usage.InputTokens, usage.OutputTokens)
 	}
 
 	// Distinguish post-commit client cancellation (499) vs mid-stream upstream abort (stream_aborted).
@@ -1480,7 +1340,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req ExecReq
 			if (req.Group == nil || req.Group.StickyEnabled) && len(req.AffinityLookup.ChainFingerprints) > 0 {
 				vendor := req.AffinityLookup.Vendor
 				if vendor == "" {
-					vendor = vendorFromProtocol(winner.cand.Upstream.Protocol)
+					vendor = domain.VendorFromProtocol(winner.cand.Upstream.Protocol)
 				}
 				e.session.RecordAffinity(domain.AffinityRecord{
 					ScopeID:           req.AffinityLookup.ScopeID,
@@ -1946,7 +1806,7 @@ func waveKey(g *domain.RouteGroup, model string) string {
 	return gid + "\x00" + model
 }
 
-func (e *Engine) respondOfflineCountTokens(w http.ResponseWriter, req ExecRequest, res ExecResult, start time.Time) ExecResult {
+func (e *Engine) respondOfflineCountTokens(w http.ResponseWriter, req domain.ExecRequest, res domain.ExecResult, start time.Time) domain.ExecResult {
 	count := protocol.CountTokensOffline(req.RawBody)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -1961,221 +1821,6 @@ func (e *Engine) respondOfflineCountTokens(w http.ResponseWriter, req ExecReques
 	res.Committed = true
 	res.Err = nil
 	return res
-}
-
-// SyncModels fetches the upstream's model catalog (/v1/models or /v1beta/models),
-// parsing OpenAI, Anthropic, and Gemini response schemas into a deduplicated sorted list.
-func (e *Engine) SyncModels(ctx context.Context, upstream *domain.Upstream, secret string) ([]string, error) {
-	if upstream == nil {
-		return nil, errors.New("upstream is nil")
-	}
-	modelsURL := protocol.BuildModelsURL(upstream)
-	if modelsURL == "" {
-		return nil, errors.New("upstream base_url is empty")
-	}
-
-	headers := protocol.BuildUpstreamHeaders(upstream, secret, nil)
-	client := e.pool.Get(upstream.ID, upstream.ProxyURL)
-	r := client.R().SetContext(ctx)
-	for k, vals := range headers {
-		for _, v := range vals {
-			r.SetHeader(k, v)
-		}
-	}
-
-	resp, err := r.Get(modelsURL)
-	if err != nil {
-		if resp != nil && resp.Response != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		return nil, fmt.Errorf("sync models request failed: %w", err)
-	}
-	if resp.Response == nil || resp.Body == nil {
-		return nil, errors.New("empty response from upstream models endpoint")
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read models response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("upstream models endpoint returned HTTP %d: %s", resp.StatusCode, extractErrorMessage(body))
-	}
-	if !gjson.ValidBytes(body) {
-		return nil, errors.New("upstream models endpoint returned invalid JSON")
-	}
-
-	root := gjson.ParseBytes(body)
-	set := make(map[string]struct{})
-	addModel := func(id string) {
-		id = strings.TrimSpace(id)
-		id = strings.TrimPrefix(id, "models/")
-		if id != "" {
-			set[id] = struct{}{}
-		}
-	}
-
-	// OpenAI / Anthropic format: {"data": [{"id": "..."}]}
-	if data := root.Get("data"); data.IsArray() {
-		data.ForEach(func(_, item gjson.Result) bool {
-			if id := item.Get("id").String(); id != "" {
-				addModel(id)
-			} else if item.Type == gjson.String {
-				addModel(item.String())
-			}
-			return true
-		})
-	}
-	// Gemini format: {"models": [{"name": "models/gemini-2.5-pro"}]}
-	if models := root.Get("models"); models.IsArray() {
-		models.ForEach(func(_, item gjson.Result) bool {
-			if name := item.Get("name").String(); name != "" {
-				addModel(name)
-			} else if id := item.Get("id").String(); id != "" {
-				addModel(id)
-			} else if item.Type == gjson.String {
-				addModel(item.String())
-			}
-			return true
-		})
-	}
-	// Bare array fallback: [{"id": "..."}] or ["..."]
-	if len(set) == 0 && root.IsArray() {
-		root.ForEach(func(_, item gjson.Result) bool {
-			if item.Type == gjson.String {
-				addModel(item.String())
-			} else if id := item.Get("id").String(); id != "" {
-				addModel(id)
-			} else if name := item.Get("name").String(); name != "" {
-				addModel(name)
-			}
-			return true
-		})
-	}
-
-	out := make([]string, 0, len(set))
-	for id := range set {
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-// ProbeResult captures the result of an active single-key health probe.
-type ProbeResult struct {
-	KeyID      string `json:"keyId"`
-	OK         bool   `json:"ok"`
-	StatusCode int    `json:"statusCode"`
-	LatencyMs  int64  `json:"latencyMs"`
-	Model      string `json:"model"`
-	Error      string `json:"error,omitempty"`
-}
-
-// ProbeKey performs a lightweight real request against a single (upstream, key, model)
-// and updates HealthProvider via RecordProbeResult.
-func (e *Engine) ProbeKey(ctx context.Context, upstream *domain.Upstream, key *domain.UpstreamKey, model string) ProbeResult {
-	start := time.Now()
-	res := ProbeResult{Model: strings.TrimSpace(model)}
-	if key != nil {
-		res.KeyID = key.ID
-	}
-	if upstream == nil || key == nil {
-		res.Error = "upstream or key is nil"
-		return res
-	}
-
-	if res.Model == "" {
-		res.Model = defaultProbeModel(upstream)
-	}
-
-	payload := buildProbePayload(upstream.Protocol, res.Model)
-	targetURL := protocol.BuildUpstreamURL(upstream, res.Model, probeOperation(upstream.Protocol), false)
-	headers := protocol.BuildUpstreamHeaders(upstream, key.SecretPlain, nil)
-
-	client := e.pool.Get(upstream.ID, upstream.ProxyURL)
-	r := client.R().SetContext(ctx).SetBodyBytes(payload)
-	for k, vals := range headers {
-		for _, v := range vals {
-			r.SetHeader(k, v)
-		}
-	}
-
-	resp, err := r.Post(targetURL)
-	res.LatencyMs = time.Since(start).Milliseconds()
-
-	if err != nil {
-		if resp != nil && resp.Response != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		res.OK = false
-		res.Error = err.Error()
-		if e.health != nil {
-			e.health.RecordProbeResult(key.ID, res.Model, false, float64(res.LatencyMs), time.Now())
-		}
-		return res
-	}
-	if resp.Response == nil {
-		res.OK = false
-		res.Error = "nil HTTP response"
-		if e.health != nil {
-			e.health.RecordProbeResult(key.ID, res.Model, false, float64(res.LatencyMs), time.Now())
-		}
-		return res
-	}
-
-	res.StatusCode = resp.StatusCode
-	var body []byte
-	if resp.Body != nil {
-		body, _ = io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyReadBytes))
-		_ = resp.Body.Close()
-	}
-
-	if resp.StatusCode == http.StatusOK && gjson.ValidBytes(body) {
-		root := gjson.ParseBytes(body)
-		errField := root.Get("error")
-		hasEmbeddedErr := (errField.Exists() && errField.Type != gjson.Null) ||
-			root.Get("type").String() == "error" ||
-			root.Get("status").String() == "failed"
-		if !hasEmbeddedErr {
-			res.OK = true
-			if e.health != nil {
-				e.health.RecordProbeResult(key.ID, res.Model, true, float64(res.LatencyMs), time.Now())
-			}
-			return res
-		}
-	}
-
-	res.OK = false
-	res.Error = extractErrorMessage(body)
-	if res.Error == "" {
-		res.Error = fmt.Sprintf("上游拨测返回 HTTP %d", resp.StatusCode)
-	}
-	if e.health != nil {
-		// Do not penalize whole-key health with a 2m cooldown when the probe failed due to
-		// client payload parameter rejection (400/422) or single-model 404.
-		if resp.StatusCode != http.StatusOK {
-			ce := ClassifyHTTPResponse(resp.StatusCode, resp.Header, body)
-			if ce.Class != domain.ErrClassClientInvalid && ce.Class != domain.ErrClassModelUnavailable && ce.Class != domain.ErrClassContextExceeded {
-				e.health.RecordProbeResult(key.ID, res.Model, false, float64(res.LatencyMs), time.Now())
-			}
-		} else {
-			e.health.RecordProbeResult(key.ID, res.Model, false, float64(res.LatencyMs), time.Now())
-		}
-	}
-	return res
-}
-
-// HealthProbeFunc returns a health.ProbeFunc adapter bound to Engine.ProbeKey
-// so cmd/vernier/main.go can wire health.NewProber cleanly.
-func (e *Engine) HealthProbeFunc() health.ProbeFunc {
-	return func(ctx context.Context, upstream *domain.Upstream, key *domain.UpstreamKey, model string) (bool, float64, error) {
-		r := e.ProbeKey(ctx, upstream, key, model)
-		if !r.OK && r.Error != "" {
-			return false, float64(r.LatencyMs), errors.New(r.Error)
-		}
-		return r.OK, float64(r.LatencyMs), nil
-	}
 }
 
 func isAbortError(err error) bool {
@@ -2223,245 +1868,11 @@ func isContextExceededError(err error) bool {
 	return errors.As(err, &ce) && ce.Class == domain.ErrClassContextExceeded
 }
 
-func defaultProbeModel(up *domain.Upstream) string {
-	if up.ProbeModel != "" {
-		return up.ProbeModel
-	}
-	if m := pickPreferredProbeModel(up.SupportedModels); m != "" {
-		return m
-	}
-	switch up.Protocol {
-	case domain.ProtocolAnthropic:
-		return "claude-3-5-haiku-latest"
-	case domain.ProtocolGemini:
-		return "gemini-2.5-flash"
-	default:
-		return "gpt-4o-mini"
-	}
-}
-
-func pickPreferredProbeModel(models []string) string {
-	isNonTextModel := func(lower string) bool {
-		for _, skip := range []string{
-			"embedding", "rerank", "moderation", "whisper", "tts",
-			"dall-e", "imagen", "flux", "audio", "realtime", "transcribe",
-		} {
-			if strings.Contains(lower, skip) {
-				return true
-			}
-		}
-		return false
-	}
-
-	// Prefer lightweight fast generation models over arbitrary first entry like "auto".
-	for _, kw := range []string{
-		"gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini",
-		"haiku", "flash", "mini",
-		"gpt-4o", "gpt-4.1", "gpt-5", "sonnet", "gemini", "deepseek-chat",
-	} {
-		for _, raw := range models {
-			m := strings.TrimSpace(raw)
-			if m == "" || strings.Contains(m, "*") {
-				continue
-			}
-			lower := strings.ToLower(m)
-			if isNonTextModel(lower) {
-				continue
-			}
-			if strings.Contains(lower, kw) {
-				return m
-			}
-		}
-	}
-
-	var fallbackAuto string
-	for _, raw := range models {
-		m := strings.TrimSpace(raw)
-		if m == "" || strings.Contains(m, "*") {
-			continue
-		}
-		lower := strings.ToLower(m)
-		if isNonTextModel(lower) {
-			continue
-		}
-		if lower == "auto" {
-			fallbackAuto = m
-			continue
-		}
-		return m
-	}
-	return fallbackAuto
-}
-
-func probeOperation(proto domain.Protocol) string {
-	switch proto {
-	case domain.ProtocolAnthropic:
-		return "messages"
-	case domain.ProtocolOpenAIResponses:
-		return "responses"
-	case domain.ProtocolGemini:
-		return "generate"
-	default:
-		return "chat"
-	}
-}
-
-func buildProbePayload(proto domain.Protocol, model string) []byte {
-	switch proto {
-	case domain.ProtocolAnthropic:
-		b, _ := json.Marshal(map[string]any{
-			"model":      model,
-			"max_tokens": 8,
-			"messages":   []map[string]any{{"role": "user", "content": "hi"}},
-		})
-		return b
-	case domain.ProtocolOpenAIResponses:
-		// OpenAI /v1/responses enforces max_output_tokens >= 16 on official endpoints.
-		b, _ := json.Marshal(map[string]any{
-			"model":             model,
-			"max_output_tokens": 16,
-			"input":             "hi",
-		})
-		return b
-	case domain.ProtocolGemini:
-		b, _ := json.Marshal(map[string]any{
-			"contents":         []map[string]any{{"role": "user", "parts": []map[string]any{{"text": "hi"}}}},
-			"generationConfig": map[string]any{"maxOutputTokens": 8},
-		})
-		return b
-	default:
-		b, _ := json.Marshal(map[string]any{
-			"model":      model,
-			"max_tokens": 8,
-			"messages":   []map[string]any{{"role": "user", "content": "hi"}},
-		})
-		return b
-	}
-}
-
-func backfillFailedRouteTarget(res *ExecResult) {
-	if res == nil || len(res.AttemptTrail) == 0 {
-		return
-	}
-	last := res.AttemptTrail[len(res.AttemptTrail)-1]
-	if res.UpstreamID == "" {
-		res.UpstreamID = last.UpstreamID
-	}
-	if res.UpstreamKeyID == "" {
-		res.UpstreamKeyID = last.KeyID
-	}
-	if res.UpstreamModel == "" {
-		res.UpstreamModel = last.UpstreamModel
-	}
-	if res.GroupID == "" {
-		res.GroupID = last.GroupID
-	}
-	if res.UpstreamProtocol == "" && res.UpstreamID != "" {
-		for _, tr := range res.ScoreTrace {
-			if tr.UpstreamID == res.UpstreamID && tr.UpstreamProtocol != "" {
-				res.UpstreamProtocol = tr.UpstreamProtocol
-				res.IsPassthrough = tr.UpstreamProtocol == res.InboundProtocol
-				break
-			}
-		}
-	}
-}
-
 func isGenerationOperation(op string) bool {
 	switch strings.ToLower(strings.TrimSpace(op)) {
 	case "messages", "chat", "responses", "generate":
 		return true
 	default:
 		return false
-	}
-}
-
-func writeGatewayError(w http.ResponseWriter, proto domain.Protocol, status int, errType, message string) {
-	if w == nil {
-		return
-	}
-	if errType == "" {
-		errType = "api_error"
-	}
-	if message == "" {
-		message = http.StatusText(status)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-
-	var body []byte
-	switch proto {
-	case domain.ProtocolAnthropic:
-		body, _ = json.Marshal(map[string]any{
-			"type": "error",
-			"error": map[string]any{
-				"type":    errType,
-				"message": message,
-			},
-		})
-	case domain.ProtocolGemini:
-		body, _ = json.Marshal(map[string]any{
-			"error": map[string]any{
-				"code":    status,
-				"message": message,
-				"status":  errType,
-			},
-		})
-	default:
-		body, _ = json.Marshal(map[string]any{
-			"error": map[string]any{
-				"message": message,
-				"type":    errType,
-				"code":    errType,
-			},
-		})
-	}
-	_, _ = w.Write(body)
-}
-
-func estimateCostUSD(cand domain.Candidate, u protocol.UsageInfo) float64 {
-	price := cand.Price
-	if price.InputPerMillion <= 0 && price.OutputPerMillion <= 0 {
-		return 0
-	}
-	mult := cand.CostMultiplier
-	if mult <= 0 {
-		mult = 1.0
-	}
-
-	uncachedInput := u.InputTokens
-	if cand.Upstream != nil && cand.Upstream.Protocol != domain.ProtocolAnthropic {
-		// OpenAI / Gemini prompt/input token totals include cached tokens.
-		uncachedInput = u.InputTokens - u.CacheReadTokens
-		if uncachedInput < 0 {
-			uncachedInput = 0
-		}
-	}
-
-	cacheReadRatio := price.CacheReadRatio
-	if cacheReadRatio <= 0 {
-		cacheReadRatio = 0.1
-	}
-	cacheWriteRatio := price.CacheWriteRatio
-	if cacheWriteRatio <= 0 {
-		cacheWriteRatio = 1.25
-	}
-
-	inputCost := float64(uncachedInput) * price.InputPerMillion / 1_000_000.0
-	cacheReadCost := float64(u.CacheReadTokens) * price.InputPerMillion * cacheReadRatio / 1_000_000.0
-	cacheWriteCost := float64(u.CacheWriteTokens) * price.InputPerMillion * cacheWriteRatio / 1_000_000.0
-	outputCost := float64(u.OutputTokens) * price.OutputPerMillion / 1_000_000.0
-
-	return (inputCost + cacheReadCost + cacheWriteCost + outputCost) * mult
-}
-
-func vendorFromProtocol(p domain.Protocol) string {
-	switch p {
-	case domain.ProtocolAnthropic:
-		return "anthropic"
-	case domain.ProtocolGemini:
-		return "gemini"
-	default:
-		return "openai"
 	}
 }

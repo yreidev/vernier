@@ -4,14 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/yreidev/vernier/internal/admin"
 	"github.com/yreidev/vernier/internal/domain"
 	"github.com/yreidev/vernier/internal/executor"
-	"github.com/yreidev/vernier/internal/ingress"
-	"github.com/yreidev/vernier/internal/session"
 	"github.com/yreidev/vernier/internal/store"
 )
 
@@ -412,154 +409,6 @@ func (a *adminUpstreamOpsAdapter) ProbeKey(ctx context.Context, upstream *domain
 
 func (a *adminUpstreamOpsAdapter) RetryBudgetActiveRatio() float64 {
 	return a.engine.BudgetRate()
-}
-
-// ingressExecutorAdapter bridges *executor.Engine to ingress.Executor, ingress.RawExecutor,
-// and ingress.CountTokensForwarder.
-type ingressExecutorAdapter struct {
-	engine  *executor.Engine
-	routing domain.RoutingProvider
-}
-
-func (a *ingressExecutorAdapter) Execute(ctx context.Context, w http.ResponseWriter, req ingress.ExecRequest) ingress.ExecResult {
-	vendor := session.VendorFromProtocol(req.InboundProtocol)
-	if a.routing != nil {
-		if price := a.routing.MatchPrice(req.RequestedModel); price.Vendor != "" {
-			vendor = price.Vendor
-		}
-	}
-
-	clientID := ""
-	if req.ClientKey != nil {
-		clientID = req.ClientKey.ID
-	}
-	groupID := ""
-	if req.Group != nil {
-		groupID = req.Group.ID
-	}
-
-	res := a.engine.Execute(ctx, w, executor.ExecRequest{
-		RequestID:       req.RequestID,
-		ClientKey:       req.ClientKey,
-		ClientAgent:     req.ClientAgent,
-		Group:           req.Group,
-		InboundProtocol: req.InboundProtocol,
-		RequestedModel:  req.RequestedModel,
-		Operation:       req.Operation,
-		Stream:          req.Stream,
-		RawBody:         req.RawBody,
-		Headers:         req.InboundHeaders,
-		Candidates:      req.Candidates,
-		AffinityLookup: domain.AffinityLookup{
-			ScopeID:              clientID + ":" + groupID + ":" + req.RequestedModel,
-			ExplicitSessionID:    req.ExplicitSessionID,
-			PreviousResponseID:   req.PreviousResponseID,
-			Vendor:               vendor,
-			Model:                req.RequestedModel,
-			ChainFingerprints:    req.ChainFingerprints,
-			EstimatedInputTokens: req.EstimatedInputTokens,
-			ExtendedCache1h:      req.ExtendedCache1h,
-			ContextCompacted:     req.ContextCompacted,
-		},
-		EstimatedInputTokens: req.EstimatedInputTokens,
-		RequiredCapabilities: req.RequiredCapabilities,
-		RequestShape:         req.RequestShape,
-		Seed:                 req.RequestID,
-		ManageClientLease:    false, // ingress.Handler already holds and defers ClientKey lease
-	})
-
-	return mapExecResult(res)
-}
-
-func (a *ingressExecutorAdapter) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req ingress.RawExecRequest) ingress.ExecResult {
-	res := a.engine.ExecuteRaw(ctx, w, executor.RawExecRequest{
-		RequestID:            req.RequestID,
-		ClientKey:            req.ClientKey,
-		ClientAgent:          req.ClientAgent,
-		Group:                req.Group,
-		InboundProtocol:      req.InboundProtocol,
-		RequestedModel:       req.RequestedModel,
-		Operation:            req.Operation,
-		ContentType:          req.ContentType,
-		RawBody:              req.RawBody,
-		Headers:              req.Headers,
-		Query:                req.Query,
-		Candidates:           req.Candidates,
-		EstimatedInputTokens: req.EstimatedInputTokens,
-		Seed:                 req.Seed,
-		ManageClientLease:    false,
-	})
-	return mapExecResult(res)
-}
-
-func (a *ingressExecutorAdapter) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *http.Request, req ingress.RawExecRequest) ingress.ExecResult {
-	res := a.engine.ProxyRealtimeWS(ctx, w, r, executor.RawExecRequest{
-		RequestID:            req.RequestID,
-		ClientKey:            req.ClientKey,
-		ClientAgent:          req.ClientAgent,
-		Group:                req.Group,
-		InboundProtocol:      req.InboundProtocol,
-		RequestedModel:       req.RequestedModel,
-		Operation:            req.Operation,
-		ContentType:          req.ContentType,
-		RawBody:              req.RawBody,
-		Headers:              req.Headers,
-		Query:                req.Query,
-		Candidates:           req.Candidates,
-		EstimatedInputTokens: req.EstimatedInputTokens,
-		Seed:                 req.Seed,
-		ManageClientLease:    false,
-	})
-	return mapExecResult(res)
-}
-
-func mapExecResult(res executor.ExecResult) ingress.ExecResult {
-	return ingress.ExecResult{
-		ClientAgent:      res.ClientAgent,
-		Operation:        res.Operation,
-		RejectStage:      res.RejectStage,
-		GroupID:          res.GroupID,
-		RoutingStrategy:  res.RoutingStrategy,
-		UpstreamProtocol: res.UpstreamProtocol,
-		IsPassthrough:    res.IsPassthrough,
-		UpstreamID:       res.UpstreamID,
-		UpstreamKeyID:    res.UpstreamKeyID,
-		UpstreamModel:    res.UpstreamModel,
-		StatusCode:       res.StatusCode,
-		ErrorClass:       res.ErrorClass,
-		ErrorMessage:     res.ErrorMessage,
-		Attempts:         res.Attempts,
-		Hedged:           res.Hedged,
-		HedgeWon:         res.HedgeWon,
-		CacheAffinityHit: res.CacheAffinityHit,
-		TTFTMs:           res.TTFTMs,
-		TotalMs:          res.TotalMs,
-		InputTokens:      res.InputTokens,
-		OutputTokens:     res.OutputTokens,
-		CacheReadTokens:  res.CacheReadTokens,
-		CacheWriteTokens: res.CacheWriteTokens,
-		EstimatedCostUSD: res.EstimatedCostUSD,
-		RequestShape:     res.RequestShape,
-		ScoreTrace:       res.ScoreTrace,
-		AttemptTrail:     res.AttemptTrail,
-	}
-}
-
-func (a *ingressExecutorAdapter) ForwardCountTokens(ctx context.Context, w http.ResponseWriter, candidates []domain.Candidate, rawBody []byte, headers http.Header) (bool, error) {
-	if len(candidates) == 0 {
-		return false, nil
-	}
-	res := a.engine.Execute(ctx, w, executor.ExecRequest{
-		InboundProtocol:   domain.ProtocolAnthropic,
-		RequestedModel:    candidates[0].UpstreamModel,
-		Operation:         "count_tokens",
-		Stream:            false,
-		RawBody:           rawBody,
-		Headers:           headers,
-		Candidates:        candidates,
-		ManageClientLease: false,
-	})
-	return res.Committed, res.Err
 }
 
 // ingressLogWriterAdapter bridges *store.LogWriter to ingress.LogWriter.

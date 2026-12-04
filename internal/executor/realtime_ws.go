@@ -31,7 +31,7 @@ const (
 // through an http.Transport honoring Upstream.ProxyURL with upstream auth and OpenAI-Beta: realtime=v1,
 // holds the upstream Inflight lease until either side disconnects, copies text/binary frames
 // bidirectionally and concurrently, and reports lifecycle updates to FlowObserver.
-func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *http.Request, req RawExecRequest) (res ExecResult) {
+func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *http.Request, req domain.RawExecRequest) (res domain.ExecResult) {
 	reqStart := time.Now()
 	if req.InboundProtocol == "" {
 		req.InboundProtocol = domain.ProtocolOpenAIChat
@@ -40,7 +40,7 @@ func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *
 		req.Operation = "realtime"
 	}
 
-	res = ExecResult{
+	res = domain.ExecResult{
 		ClientAgent:     req.ClientAgent,
 		Operation:       req.Operation,
 		InboundProtocol: req.InboundProtocol,
@@ -52,97 +52,33 @@ func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *
 	}
 
 	// FlowObserver setup.
-	flowID := strings.TrimSpace(req.RequestID)
-	if flowID == "" && e.flow != nil {
-		flowID = fmt.Sprintf("ws-%d", reqStart.UnixNano())
+	tracker := newFlowTracker(
+		e.flow,
+		req.RequestID,
+		req.ClientAgent,
+		req.Operation,
+		req.RequestedModel,
+		req.InboundProtocol,
+		req.ClientKey,
+		req.Group,
+		reqStart,
+		flowSummaryConfig{
+			FallbackPrefix:  "ws",
+			CanceledSummary: "499 · 实时会话已取消",
+			CompletedSummary: func(_ *domain.ExecResult, elapsedMs int64) string {
+				return fmt.Sprintf("WS · 持续 %dms", elapsedMs)
+			},
+		},
+	)
+	if tracker != nil {
+		defer tracker.Finish(&res)
 	}
-	var flowMu sync.Mutex
-	curFlow := domain.LiveRouteFlow{
-		RequestID:       flowID,
-		ClientAgent:     req.ClientAgent,
-		InboundProtocol: req.InboundProtocol,
-		Operation:       req.Operation,
-		RequestedModel:  req.RequestedModel,
-		State:           "in_flight",
-		StartedAt:       reqStart,
-		UpdatedAt:       reqStart,
-	}
-	if req.ClientKey != nil {
-		curFlow.ClientKeyID = req.ClientKey.ID
-		curFlow.ClientKeyName = req.ClientKey.Name
-	}
-	if req.Group != nil {
-		curFlow.GroupID = req.Group.ID
-		curFlow.GroupName = req.Group.Name
-	}
-	if e.flow != nil {
-		e.flow.OnRequestStart(curFlow)
-		defer func() {
-			flowMu.Lock()
-			finalFlow := curFlow
-			flowMu.Unlock()
-			now := time.Now()
-			finalFlow.UpdatedAt = now
-			finalFlow.ElapsedMs = now.Sub(reqStart).Milliseconds()
-			finalFlow.StatusCode = res.StatusCode
-			finalFlow.TTFTMs = res.TTFTMs
-			if res.GroupID != "" {
-				finalFlow.GroupID = res.GroupID
-			}
-			if res.UpstreamID != "" {
-				finalFlow.UpstreamID = res.UpstreamID
-			}
-			if res.UpstreamKeyID != "" {
-				finalFlow.KeyID = res.UpstreamKeyID
-			}
-			if res.UpstreamModel != "" {
-				finalFlow.UpstreamModel = res.UpstreamModel
-			}
-			if res.Attempts > 1 {
-				finalFlow.Switched = true
-			}
-			switch {
-			case res.StatusCode == 499 || res.ErrorClass == domain.ErrClassClientCanceled:
-				finalFlow.State = "canceled"
-				finalFlow.StatusSummary = "499 · 实时会话已取消"
-			case res.StatusCode >= 200 && res.StatusCode < 400 && res.ErrorClass == "":
-				finalFlow.State = "completed"
-				finalFlow.StatusSummary = fmt.Sprintf("WS · 持续 %dms", finalFlow.ElapsedMs)
-			default:
-				finalFlow.State = "error"
-				finalFlow.StatusSummary = fmt.Sprintf("%d · %s", res.StatusCode, res.ErrorClass)
-			}
-			e.flow.OnRequestFinish(finalFlow)
-		}()
-	}
-
-	updateFlow := func(fn func(*domain.LiveRouteFlow)) {
-		if e.flow == nil {
-			return
-		}
-		flowMu.Lock()
-		fn(&curFlow)
-		curFlow.UpdatedAt = time.Now()
-		curFlow.ElapsedMs = curFlow.UpdatedAt.Sub(reqStart).Milliseconds()
-		snap := curFlow
-		flowMu.Unlock()
-		e.flow.OnRequestUpdate(snap)
-	}
+	updateFlow := tracker.Update
 
 	// Optional downstream ClientKey concurrency lease.
-	if req.ManageClientLease && req.ClientKey != nil && req.ClientKey.MaxConcurrency > 0 && e.inflight != nil {
-		ok, releaseClient := e.inflight.TryAcquireClient(req.ClientKey.ID, req.ClientKey.MaxConcurrency)
-		if !ok {
-			res.StatusCode = http.StatusTooManyRequests
-			res.ErrorClass = domain.ErrClassRateLimit
-			res.ErrorMessage = "client key max concurrency exceeded"
-			res.RejectStage = "client_concurrency"
-			res.TotalMs = time.Since(reqStart).Milliseconds()
-			writeGatewayError(w, req.InboundProtocol, http.StatusTooManyRequests, "rate_limit_error", res.ErrorMessage)
-			res.Committed = true
-			res.Err = errors.New(res.ErrorMessage)
-			return res
-		}
+	if releaseClient, ok := e.acquireClientLease(w, reqStart, req.ManageClientLease, req.ClientKey, req.InboundProtocol, &res); !ok {
+		return res
+	} else if releaseClient != nil {
 		defer releaseClient()
 	}
 
@@ -210,7 +146,7 @@ func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *
 		res.ErrorClass = domain.ErrClassServerOrTransport
 		res.ErrorMessage = "no available upstream candidates for realtime websocket"
 		res.TotalMs = time.Since(reqStart).Milliseconds()
-		writeGatewayError(w, req.InboundProtocol, http.StatusServiceUnavailable, "service_unavailable", res.ErrorMessage)
+		protocol.WriteError(w, req.InboundProtocol, http.StatusServiceUnavailable, "service_unavailable", res.ErrorMessage)
 		res.Committed = true
 		res.Err = errors.New(res.ErrorMessage)
 		return res
@@ -643,14 +579,9 @@ func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *
 	res.InputTokens = finalUsage.InputTokens
 	res.OutputTokens = finalUsage.OutputTokens
 	res.CacheReadTokens = finalUsage.CacheReadTokens
-	res.EstimatedCostUSD = estimateCostUSD(winCand, finalUsage)
+	res.EstimatedCostUSD = candidateCostUSD(winCand, finalUsage)
 
-	if e.rateLimiter != nil && winRateRes {
-		actualTokens := int(finalUsage.InputTokens + finalUsage.OutputTokens)
-		if actualTokens > 0 && actualTokens != winResTokens {
-			e.rateLimiter.ReconcileTokens("upstream_key", winCand.Key.ID, actualTokens-winResTokens)
-		}
-	}
+	e.reconcileUpstreamTokens(winCand.Key.ID, winRateRes, winResTokens, finalUsage.InputTokens, finalUsage.OutputTokens)
 
 	isNormalClose := closeCode == websocket.StatusNormalClosure || closeCode == websocket.StatusGoingAway
 	clientCanceled := ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)

@@ -9,9 +9,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tidwall/gjson"
@@ -24,38 +22,17 @@ const (
 	maxRawJSONResponseBytes = 64 << 20 // 64 MiB cap for JSON multimodal responses
 )
 
-// RawExecRequest carries everything needed to execute a multimodal HTTP relay
-// (embeddings, rerank, images_generations, images_edits, audio_speech,
-// audio_transcriptions, audio_translations) or a Realtime WebSocket proxy session.
-type RawExecRequest struct {
-	RequestID            string
-	ClientKey            *domain.ClientKey
-	ClientAgent          string
-	Group                *domain.RouteGroup
-	InboundProtocol      domain.Protocol
-	RequestedModel       string
-	Operation            string
-	ContentType          string
-	RawBody              []byte
-	Headers              http.Header
-	Query                url.Values
-	Candidates           []domain.Candidate
-	EstimatedInputTokens int
-	Seed                 string
-	ManageClientLease    bool
-}
-
 // ExecuteRaw relays multimodal JSON and multipart/form-data requests across
 // scheduled candidates with automatic key failover, group spillover, RPM/TPM
 // reservation & reconciliation, custom ErrorRules, forensic error snapshots,
 // and live FlowObserver updates.
-func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawExecRequest) (res ExecResult) {
+func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req domain.RawExecRequest) (res domain.ExecResult) {
 	reqStart := time.Now()
 	if req.InboundProtocol == "" {
 		req.InboundProtocol = domain.ProtocolOpenAIChat
 	}
 
-	res = ExecResult{
+	res = domain.ExecResult{
 		ClientAgent:     req.ClientAgent,
 		Operation:       req.Operation,
 		InboundProtocol: req.InboundProtocol,
@@ -78,97 +55,33 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawE
 	}
 
 	// FlowObserver tracking.
-	flowID := strings.TrimSpace(req.RequestID)
-	if flowID == "" && e.flow != nil {
-		flowID = fmt.Sprintf("raw-%d", reqStart.UnixNano())
+	tracker := newFlowTracker(
+		e.flow,
+		req.RequestID,
+		req.ClientAgent,
+		req.Operation,
+		req.RequestedModel,
+		req.InboundProtocol,
+		req.ClientKey,
+		req.Group,
+		reqStart,
+		flowSummaryConfig{
+			FallbackPrefix:  "raw",
+			CanceledSummary: "499 · 客户端已取消",
+			CompletedSummary: func(r *domain.ExecResult, elapsedMs int64) string {
+				return fmt.Sprintf("%d · %dms", r.StatusCode, elapsedMs)
+			},
+		},
+	)
+	if tracker != nil {
+		defer tracker.Finish(&res)
 	}
-	var flowMu sync.Mutex
-	curFlow := domain.LiveRouteFlow{
-		RequestID:       flowID,
-		ClientAgent:     req.ClientAgent,
-		InboundProtocol: req.InboundProtocol,
-		Operation:       req.Operation,
-		RequestedModel:  req.RequestedModel,
-		State:           "in_flight",
-		StartedAt:       reqStart,
-		UpdatedAt:       reqStart,
-	}
-	if req.ClientKey != nil {
-		curFlow.ClientKeyID = req.ClientKey.ID
-		curFlow.ClientKeyName = req.ClientKey.Name
-	}
-	if req.Group != nil {
-		curFlow.GroupID = req.Group.ID
-		curFlow.GroupName = req.Group.Name
-	}
-	if e.flow != nil {
-		e.flow.OnRequestStart(curFlow)
-		defer func() {
-			flowMu.Lock()
-			finalFlow := curFlow
-			flowMu.Unlock()
-			now := time.Now()
-			finalFlow.UpdatedAt = now
-			finalFlow.ElapsedMs = now.Sub(reqStart).Milliseconds()
-			finalFlow.StatusCode = res.StatusCode
-			finalFlow.TTFTMs = res.TTFTMs
-			if res.GroupID != "" {
-				finalFlow.GroupID = res.GroupID
-			}
-			if res.UpstreamID != "" {
-				finalFlow.UpstreamID = res.UpstreamID
-			}
-			if res.UpstreamKeyID != "" {
-				finalFlow.KeyID = res.UpstreamKeyID
-			}
-			if res.UpstreamModel != "" {
-				finalFlow.UpstreamModel = res.UpstreamModel
-			}
-			if res.Attempts > 1 {
-				finalFlow.Switched = true
-			}
-			switch {
-			case res.StatusCode == 499 || res.ErrorClass == domain.ErrClassClientCanceled:
-				finalFlow.State = "canceled"
-				finalFlow.StatusSummary = "499 · 客户端已取消"
-			case res.StatusCode >= 200 && res.StatusCode < 400 && res.ErrorClass == "":
-				finalFlow.State = "completed"
-				finalFlow.StatusSummary = fmt.Sprintf("%d · %dms", res.StatusCode, finalFlow.ElapsedMs)
-			default:
-				finalFlow.State = "error"
-				finalFlow.StatusSummary = fmt.Sprintf("%d · %s", res.StatusCode, res.ErrorClass)
-			}
-			e.flow.OnRequestFinish(finalFlow)
-		}()
-	}
-
-	updateFlow := func(fn func(*domain.LiveRouteFlow)) {
-		if e.flow == nil {
-			return
-		}
-		flowMu.Lock()
-		fn(&curFlow)
-		curFlow.UpdatedAt = time.Now()
-		curFlow.ElapsedMs = curFlow.UpdatedAt.Sub(reqStart).Milliseconds()
-		snap := curFlow
-		flowMu.Unlock()
-		e.flow.OnRequestUpdate(snap)
-	}
+	updateFlow := tracker.Update
 
 	// Optional downstream client concurrency lease.
-	if req.ManageClientLease && req.ClientKey != nil && req.ClientKey.MaxConcurrency > 0 && e.inflight != nil {
-		ok, releaseClient := e.inflight.TryAcquireClient(req.ClientKey.ID, req.ClientKey.MaxConcurrency)
-		if !ok {
-			res.StatusCode = http.StatusTooManyRequests
-			res.ErrorClass = domain.ErrClassRateLimit
-			res.ErrorMessage = "client key max concurrency exceeded"
-			res.RejectStage = "client_concurrency"
-			res.TotalMs = time.Since(reqStart).Milliseconds()
-			writeGatewayError(w, req.InboundProtocol, http.StatusTooManyRequests, "rate_limit_error", res.ErrorMessage)
-			res.Committed = true
-			res.Err = errors.New(res.ErrorMessage)
-			return res
-		}
+	if releaseClient, ok := e.acquireClientLease(w, reqStart, req.ManageClientLease, req.ClientKey, req.InboundProtocol, &res); !ok {
+		return res
+	} else if releaseClient != nil {
 		defer releaseClient()
 	}
 
@@ -559,16 +472,11 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawE
 			res.CacheReadTokens = usage.CacheReadTokens
 			res.CacheWriteTokens = usage.CacheWriteTokens
 			res.ResponseID = usage.ResponseID
-			res.EstimatedCostUSD = estimateCostUSD(cand, usage)
+			res.EstimatedCostUSD = candidateCostUSD(cand, usage)
 			res.Committed = true
 			res.Err = writeErr
 
-			if e.rateLimiter != nil && rateReserved {
-				actualTokens := int(usage.InputTokens + usage.OutputTokens)
-				if actualTokens > 0 && actualTokens != reservedTokens {
-					e.rateLimiter.ReconcileTokens("upstream_key", cand.Key.ID, actualTokens-reservedTokens)
-				}
-			}
+			e.reconcileUpstreamTokens(cand.Key.ID, rateReserved, reservedTokens, usage.InputTokens, usage.OutputTokens)
 
 			if writeErr == nil || errors.Is(writeErr, context.Canceled) {
 				if errors.Is(writeErr, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
@@ -612,7 +520,7 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawE
 		res.StatusCode = http.StatusServiceUnavailable
 		res.ErrorClass = domain.ErrClassServerOrTransport
 		res.ErrorMessage = "no available upstream candidates"
-		writeGatewayError(w, req.InboundProtocol, http.StatusServiceUnavailable, "service_unavailable", res.ErrorMessage)
+		protocol.WriteError(w, req.InboundProtocol, http.StatusServiceUnavailable, "service_unavailable", res.ErrorMessage)
 		res.Committed = true
 		res.Err = errors.New(res.ErrorMessage)
 		return res
@@ -651,7 +559,7 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawE
 			status = http.StatusBadGateway
 		}
 		res.StatusCode = status
-		writeGatewayError(w, req.InboundProtocol, status, string(ce.Class), ce.Message)
+		protocol.WriteError(w, req.InboundProtocol, status, string(ce.Class), ce.Message)
 		res.Committed = true
 		return res
 	}
@@ -663,7 +571,7 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req RawE
 	} else {
 		res.ErrorMessage = "all upstream attempts failed"
 	}
-	writeGatewayError(w, req.InboundProtocol, http.StatusBadGateway, "upstream_error", res.ErrorMessage)
+	protocol.WriteError(w, req.InboundProtocol, http.StatusBadGateway, "upstream_error", res.ErrorMessage)
 	res.Committed = true
 	return res
 }

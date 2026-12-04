@@ -103,20 +103,20 @@ func (i *mockInflight) TryAcquireClient(clientKeyID string, limit int) (bool, fu
 
 type mockExecutor struct {
 	mu          sync.Mutex
-	lastReq     ExecRequest
-	lastRawReq  RawExecRequest
-	lastWSReq   RawExecRequest
+	lastReq     domain.ExecRequest
+	lastRawReq  domain.RawExecRequest
+	lastWSReq   domain.RawExecRequest
 	called      int
 	rawCalled   int
 	wsCalled    int
 	respBody    string
 	rawRespBody string
-	result      ExecResult
-	rawResult   ExecResult
-	wsResult    ExecResult
+	result      domain.ExecResult
+	rawResult   domain.ExecResult
+	wsResult    domain.ExecResult
 }
 
-func (e *mockExecutor) Execute(_ context.Context, w http.ResponseWriter, req ExecRequest) ExecResult {
+func (e *mockExecutor) Execute(_ context.Context, w http.ResponseWriter, req domain.ExecRequest) domain.ExecResult {
 	e.mu.Lock()
 	e.lastReq = req
 	e.called++
@@ -135,7 +135,7 @@ func (e *mockExecutor) Execute(_ context.Context, w http.ResponseWriter, req Exe
 	return res
 }
 
-func (e *mockExecutor) ExecuteRaw(_ context.Context, w http.ResponseWriter, req RawExecRequest) ExecResult {
+func (e *mockExecutor) ExecuteRaw(_ context.Context, w http.ResponseWriter, req domain.RawExecRequest) domain.ExecResult {
 	e.mu.Lock()
 	e.lastRawReq = req
 	e.rawCalled++
@@ -154,7 +154,7 @@ func (e *mockExecutor) ExecuteRaw(_ context.Context, w http.ResponseWriter, req 
 	return res
 }
 
-func (e *mockExecutor) ProxyRealtimeWS(_ context.Context, w http.ResponseWriter, _ *http.Request, req RawExecRequest) ExecResult {
+func (e *mockExecutor) ProxyRealtimeWS(_ context.Context, w http.ResponseWriter, _ *http.Request, req domain.RawExecRequest) domain.ExecResult {
 	e.mu.Lock()
 	e.lastWSReq = req
 	e.wsCalled++
@@ -400,7 +400,7 @@ func setupIngressTest() (http.Handler, *mockRouting, *mockInflight, *mockExecuto
 	exec := &mockExecutor{
 		respBody:    `{"ok":true}`,
 		rawRespBody: `{"object":"list","data":[]}`,
-		result: ExecResult{
+		result: domain.ExecResult{
 			UpstreamProtocol: domain.ProtocolAnthropic,
 			IsPassthrough:    true,
 			UpstreamID:       "up_ant",
@@ -412,7 +412,7 @@ func setupIngressTest() (http.Handler, *mockRouting, *mockInflight, *mockExecuto
 			OutputTokens:     200,
 			CacheReadTokens:  500,
 		},
-		rawResult: ExecResult{
+		rawResult: domain.ExecResult{
 			UpstreamProtocol: domain.ProtocolOpenAIChat,
 			IsPassthrough:    true,
 			UpstreamID:       "up_oai",
@@ -421,7 +421,7 @@ func setupIngressTest() (http.Handler, *mockRouting, *mockInflight, *mockExecuto
 			Attempts:         1,
 			InputTokens:      64,
 		},
-		wsResult: ExecResult{
+		wsResult: domain.ExecResult{
 			UpstreamProtocol: domain.ProtocolOpenAIChat,
 			IsPassthrough:    true,
 			UpstreamID:       "up_oai",
@@ -522,14 +522,14 @@ func TestIngress_AuthExtractionAndAllowlistAndGroup(t *testing.T) {
 	if exec.lastReq.ClientAgent != "Claude Code" {
 		t.Fatalf("expected ClientAgent=Claude Code, got %q", exec.lastReq.ClientAgent)
 	}
-	if exec.lastReq.InboundHeaders.Get("x-api-key") != "" || exec.lastReq.InboundHeaders.Get("X-Vernier-Group") != "" {
+	if exec.lastReq.Headers.Get("x-api-key") != "" || exec.lastReq.Headers.Get("X-Vernier-Group") != "" {
 		t.Fatalf("downstream auth and routing group headers must be stripped before forwarding")
 	}
-	if exec.lastReq.InboundHeaders.Get("anthropic-beta") == "" {
+	if exec.lastReq.Headers.Get("anthropic-beta") == "" {
 		t.Fatalf("anthropic-beta header must be preserved")
 	}
-	if len(exec.lastReq.ChainFingerprints) != 2 || exec.lastReq.EstimatedInputTokens != 3200 {
-		t.Fatalf("expected extracted fingerprints to reach executor, got %+v", exec.lastReq.ChainFingerprints)
+	if len(exec.lastReq.AffinityLookup.ChainFingerprints) != 2 || exec.lastReq.EstimatedInputTokens != 3200 {
+		t.Fatalf("expected extracted fingerprints to reach executor, got %+v", exec.lastReq.AffinityLookup.ChainFingerprints)
 	}
 	if exec.lastReq.RequestShape == nil || len(exec.lastReq.RequiredCapabilities) < 3 {
 		t.Fatalf("expected inspected RequestShape & RequiredCapabilities (vision/tools/thinking), got shape=%+v caps=%+v", exec.lastReq.RequestShape, exec.lastReq.RequiredCapabilities)
@@ -586,8 +586,8 @@ func TestIngress_AllProtocolEndpointsAndConcurrencyAndRateLimit(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("responses expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if exec.lastReq.InboundProtocol != domain.ProtocolOpenAIResponses || exec.lastReq.PreviousResponseID != "resp_xyz" || exec.lastReq.ClientAgent != "Codex" {
-		t.Fatalf("unexpected responses ExecRequest: proto=%s prev=%q agent=%q", exec.lastReq.InboundProtocol, exec.lastReq.PreviousResponseID, exec.lastReq.ClientAgent)
+	if exec.lastReq.InboundProtocol != domain.ProtocolOpenAIResponses || exec.lastReq.AffinityLookup.PreviousResponseID != "resp_xyz" || exec.lastReq.ClientAgent != "Codex" {
+		t.Fatalf("unexpected responses ExecRequest: proto=%s prev=%q agent=%q", exec.lastReq.InboundProtocol, exec.lastReq.AffinityLookup.PreviousResponseID, exec.lastReq.ClientAgent)
 	}
 
 	// Client concurrency limit exceeded -> 429 logged as client_concurrency
