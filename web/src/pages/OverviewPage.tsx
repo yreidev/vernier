@@ -220,9 +220,12 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
     [],
   );
 
-  const successRatePct = (data?.successRate ?? 1) * 100;
-  const errorRatePct = Math.max(0, 100 - successRatePct);
-  const cacheHitPct = (data?.cacheHitRate ?? 0) * 100;
+  const hasRequests = (data?.totalRequests ?? 0) > 0;
+  const hasLatencySample = hasRequests || (data?.ttftP50Ms ?? 0) > 0;
+  const hasHedged = hasRequests && (data?.hedgeRate ?? 0) > 0;
+  const successRatePct = hasRequests ? (data?.successRate ?? 0) * 100 : 100;
+  const errorRatePct = hasRequests ? Math.max(0, 100 - successRatePct) : 0;
+  const cacheHitPct = hasRequests ? (data?.cacheHitRate ?? 0) * 100 : 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -278,39 +281,76 @@ export function OverviewPage({ onNavigate }: OverviewPageProps) {
             <KpiCard
               title="请求成功率"
               value={Number(successRatePct.toFixed(2))}
+              emptyText={hasRequests ? undefined : "—"}
               suffix="%"
               format={{ maximumFractionDigits: 2 }}
               icon={<CircleCheck className="size-4" />}
-              tone={successRatePct >= 98 ? "success" : successRatePct >= 90 ? "warning" : "danger"}
-              badgeText={`错误 ${errorRatePct.toFixed(1)}%`}
-              badgeColor={errorRatePct > 5 ? "danger" : errorRatePct > 1 ? "warning" : "success"}
-              progressValue={successRatePct}
-              progressColor={successRatePct >= 98 ? "success" : successRatePct >= 90 ? "warning" : "danger"}
+              tone={
+                !hasRequests
+                  ? "success"
+                  : successRatePct >= 98
+                    ? "success"
+                    : successRatePct >= 90
+                      ? "warning"
+                      : "danger"
+              }
+              badgeText={hasRequests ? `错误 ${errorRatePct.toFixed(1)}%` : "暂无请求"}
+              badgeColor={
+                !hasRequests
+                  ? "default"
+                  : errorRatePct > 5
+                    ? "danger"
+                    : errorRatePct > 1
+                      ? "warning"
+                      : "success"
+              }
+              progressValue={hasRequests ? successRatePct : 0}
+              progressColor={
+                !hasRequests
+                  ? "default"
+                  : successRatePct >= 98
+                    ? "success"
+                    : successRatePct >= 90
+                      ? "warning"
+                      : "danger"
+              }
               subtitle={`重试预算占用 ${formatRatioPct(data?.retryBudgetActiveRatio ?? 0, 1)}`}
             />
 
             <KpiCard
               title="首字延迟"
               value={Math.round(data?.ttftP50Ms ?? 0)}
+              emptyText={hasLatencySample ? undefined : "—"}
               suffix=" ms"
               icon={<Thunderbolt className="size-4" />}
               tone="warning"
-              badgeText={`P95 ${formatMs(data?.ttftP95Ms ?? 0)}`}
-              badgeColor={(data?.ttftP95Ms ?? 0) > 4000 ? "warning" : "default"}
+              badgeText={
+                hasLatencySample ? `P95 ${formatMs(data?.ttftP95Ms ?? 0)}` : "P95 —"
+              }
+              badgeColor={
+                hasLatencySample && (data?.ttftP95Ms ?? 0) > 4000
+                  ? "warning"
+                  : "default"
+              }
               subtitle={`P50 中位 · 平均生成 ${(data?.avgTps ?? 0).toFixed(1)} tok/s`}
             />
 
             <KpiCard
               title="缓存命中率"
               value={Number(cacheHitPct.toFixed(1))}
+              emptyText={hasRequests ? undefined : "—"}
               suffix="%"
               format={{ maximumFractionDigits: 1 }}
               icon={<Database className="size-4" />}
               tone="success"
-              badgeText={`对冲胜率 ${formatRatioPct(data?.hedgeWinRate ?? 0, 0)}`}
-              badgeColor="accent"
-              progressValue={cacheHitPct}
-              progressColor="accent"
+              badgeText={
+                hasHedged
+                  ? `对冲胜率 ${formatRatioPct(data?.hedgeWinRate ?? 0, 0)}`
+                  : "对冲胜率 —"
+              }
+              badgeColor={hasHedged ? "accent" : "default"}
+              progressValue={hasRequests ? cacheHitPct : 0}
+              progressColor={hasRequests ? "accent" : "default"}
               subtitle={`慢请求对冲触发率 ${formatRatioPct(data?.hedgeRate ?? 0, 1)}`}
             />
           </>

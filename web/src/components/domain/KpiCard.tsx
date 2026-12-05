@@ -5,6 +5,7 @@ import { Card, Chip, ProgressBar } from "@heroui/react";
 export interface KpiCardProps {
   title: string;
   value: number;
+  emptyText?: string;
   format?: Format;
   prefix?: string;
   suffix?: string;
@@ -20,6 +21,7 @@ export interface KpiCardProps {
 export function KpiCard({
   title,
   value,
+  emptyText,
   format,
   prefix,
   suffix,
@@ -56,12 +58,16 @@ export function KpiCard({
 
       <div className="flex items-baseline gap-2">
         <div className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-          <NumberFlow
-            value={safeValue}
-            format={format}
-            prefix={prefix}
-            suffix={suffix}
-          />
+          {emptyText ? (
+            <span className="text-muted">{emptyText}</span>
+          ) : (
+            <NumberFlow
+              value={safeValue}
+              format={format}
+              prefix={prefix}
+              suffix={suffix}
+            />
+          )}
         </div>
       </div>
 
