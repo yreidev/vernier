@@ -5,6 +5,17 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.8] - 2026-12-05
+
+统一跨协议 Prompt Cache 命中率计算口径，并在控制台请求日志列表与详情抽屉中新增单条请求的缓存命中率百分比展示。
+
+### 调度器与领域修复
+- **跨协议缓存命中率单一事实源（SSoT）**：在 `internal/domain` 新增 `PromptCacheHitRatio` 并在 `Observation` 中携带 `UpstreamProtocol`；`anthropic` 固定以 `inputTokens + cacheReadTokens + cacheWriteTokens` 为总输入分母（修复 `cache_read <= input`、含 `cache_write` 以及首轮纯 `cache_write` 冷请求未记录 `0%` 样本的分母偏差），`openai_chat` / `openai_responses` / `gemini` 以已包含缓存的 `inputTokens` 为分母。
+- **全链路缓存读写观测上报补齐**：`Engine`、`raw_relay` 与 `realtime_ws` 上报调度观测时统一携带上游协议及完整 `CacheReadTokens` / `CacheWriteTokens`。
+
+### 控制台与可观测性增强
+- **请求日志单条缓存命中率展示**：`/logs` 列表「Token / 成本」列与详情抽屉「Token 构成」卡片新增按协议口径折算的单条缓存命中率百分比展示（有命中时绿色高亮，冷请求显示 `0%`，0 token 异常/拦截请求自动隐藏）。
+
 ## [0.1.0-beta.7] - 2026-12-04
 
 修复 `openai_responses` 长思考与工具调用流的预缓冲误杀（`fake_200_empty_stream`）、在线自升级与退出时控制台 SSE 长连接阻塞优雅关闭超时，以及控制台全页面 HeroUI v3.2 `<Switch>` 结构对齐问题。
