@@ -39,6 +39,19 @@ func (sc *Scheduler) Start(ctx context.Context) {
 	if sc == nil || sc.svc == nil {
 		return
 	}
+	initialDelay := 15 * time.Second
+	if sc.checkInterval > 0 && sc.checkInterval < initialDelay {
+		initialDelay = sc.checkInterval
+	}
+	initTimer := time.NewTimer(initialDelay)
+	select {
+	case <-ctx.Done():
+		initTimer.Stop()
+		return
+	case <-initTimer.C:
+		sc.RunOnce(ctx)
+	}
+
 	ticker := time.NewTicker(sc.checkInterval)
 	defer ticker.Stop()
 
@@ -52,11 +65,12 @@ func (sc *Scheduler) Start(ctx context.Context) {
 	}
 }
 
-// RunOnce executes a single scan pass across all upstreams and syncs those that are due.
+// RunOnce executes a single scan pass across pricing catalog sync and all due upstreams.
 func (sc *Scheduler) RunOnce(ctx context.Context) {
 	if sc == nil || sc.svc == nil || sc.svc.store == nil {
 		return
 	}
+	sc.svc.SyncPricingCatalogIfDue(ctx)
 	upstreams, err := sc.svc.store.ListUpstreams(ctx)
 	if err != nil {
 		slog.Warn("upstreamsync scheduler failed to list upstreams", "err", err)

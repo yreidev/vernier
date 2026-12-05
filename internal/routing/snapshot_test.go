@@ -53,6 +53,8 @@ func TestSnapshot_ModelWildcardAliasAndExactPrecedence(t *testing.T) {
 			{ID: "mp_broad", ModelPattern: "claude-*", Vendor: "anthropic", InputPerMillion: 5.0, OutputPerMillion: 25.0, CacheReadRatio: 0.1, CacheWriteRatio: 1.25},
 			{ID: "mp_sonnet", ModelPattern: "claude-sonnet-4*", Vendor: "anthropic", InputPerMillion: 3.0, OutputPerMillion: 15.0, CacheReadRatio: 0.1, CacheWriteRatio: 1.25},
 			{ID: "mp_exact", ModelPattern: "claude-sonnet-4-exact", Vendor: "anthropic", InputPerMillion: 2.5, OutputPerMillion: 12.5, CacheReadRatio: 0.1, CacheWriteRatio: 1.25},
+			{ID: "mp_haiku_seed", ModelPattern: "claude-haiku-4*", Vendor: "anthropic", InputPerMillion: 0.8, OutputPerMillion: 4.0, CacheReadRatio: 0.1, CacheWriteRatio: 1.25},
+			{ID: "mp_haiku_45", ModelPattern: "claude-haiku-4-5", Vendor: "anthropic", InputPerMillion: 1.0, OutputPerMillion: 5.0, CacheReadRatio: 0.1, CacheWriteRatio: 1.25},
 		},
 		upstreams: []domain.Upstream{
 			{
@@ -137,6 +139,16 @@ func TestSnapshot_ModelWildcardAliasAndExactPrecedence(t *testing.T) {
 	}
 	if cands[0].Price.ID != "mp_exact" || cands[0].Price.InputPerMillion != 2.5 {
 		t.Fatalf("Price = %+v, want mp_exact (2.5)", cands[0].Price)
+	}
+
+	// 1b. Dated snapshot IDs (-YYYYMMDD / -YYYY-MM-DD) resolve to canonical exact model before wildcard seed.
+	haikuDated := mgr.MatchPrice("claude-haiku-4-5-20251001")
+	if haikuDated.ID != "mp_haiku_45" || haikuDated.InputPerMillion != 1.0 {
+		t.Fatalf("MatchPrice(claude-haiku-4-5-20251001) = %+v, want mp_haiku_45 (1.0)", haikuDated)
+	}
+	haikuDashed := mgr.MatchPrice("claude-haiku-4-5-2025-10-01")
+	if haikuDashed.ID != "mp_haiku_45" {
+		t.Fatalf("MatchPrice(claude-haiku-4-5-2025-10-01) = %+v, want mp_haiku_45", haikuDashed)
 	}
 
 	// 2. More specific wildcard alias ("claude-sonnet-*") beats broader wildcard ("claude-*").

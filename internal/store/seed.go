@@ -172,6 +172,7 @@ func (s *Store) SeedDefaults(ctx context.Context) error {
 				OutputPerMillion: p.OutputPerMillion,
 				CacheReadRatio:   p.CacheReadRatio,
 				CacheWriteRatio:  p.CacheWriteRatio,
+				Source:           domain.ModelPriceSourceSeed,
 				UpdatedAt:        now,
 			})
 		}

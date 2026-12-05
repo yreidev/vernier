@@ -23,6 +23,8 @@ type memSyncStore struct {
 	upstreams map[string]domain.Upstream
 	keys      map[string]domain.UpstreamKey
 	groups    map[string]domain.RouteGroup
+	prices    map[string]domain.ModelPrice
+	priceSync domain.ModelPriceSyncSettings
 }
 
 func newMemSyncStore() *memSyncStore {
@@ -30,6 +32,12 @@ func newMemSyncStore() *memSyncStore {
 	return &memSyncStore{
 		upstreams: make(map[string]domain.Upstream),
 		keys:      make(map[string]domain.UpstreamKey),
+		prices:    make(map[string]domain.ModelPrice),
+		priceSync: domain.ModelPriceSyncSettings{
+			CatalogURL:      domain.DefaultPricingCatalogURL,
+			AutoSyncEnabled: false,
+			IntervalMinutes: domain.DefaultPricingCatalogIntervalMinutes,
+		},
 		groups: map[string]domain.RouteGroup{
 			"grp_default": {
 				ID:                    "grp_default",
@@ -290,6 +298,64 @@ func (m *memSyncStore) SetUpstreamKeyEnabled(_ context.Context, keyID string, en
 	k.Enabled = enabled
 	m.keys[keyID] = k
 	return nil
+}
+
+func (m *memSyncStore) GetModelPriceSyncSettings(_ context.Context) (*domain.ModelPriceSyncSettings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := m.priceSync
+	return &cp, nil
+}
+
+func (m *memSyncStore) UpdateModelPriceSyncState(_ context.Context, state *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if state.LastSyncedAt != nil {
+		t := state.LastSyncedAt.UTC()
+		m.priceSync.LastSyncedAt = &t
+	}
+	m.priceSync.LastSyncStatus = state.LastSyncStatus
+	m.priceSync.LastSyncMessage = state.LastSyncMessage
+	if state.CatalogVersion != "" {
+		m.priceSync.CatalogVersion = state.CatalogVersion
+	}
+	if state.CatalogRefreshedAt != "" {
+		m.priceSync.CatalogRefreshedAt = state.CatalogRefreshedAt
+	}
+	if state.SyncedCount > 0 || state.LastSyncStatus == "ok" {
+		m.priceSync.SyncedCount = state.SyncedCount
+	}
+	cp := m.priceSync
+	return &cp, nil
+}
+
+func (m *memSyncStore) SyncCatalogModelPrices(_ context.Context, items []domain.ModelPrice) (int, int, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := make(map[string]bool, len(items))
+	var upserted, removed, skippedManual int
+	for _, it := range items {
+		lower := strings.ToLower(strings.TrimSpace(it.ModelPattern))
+		if lower == "" || seen[lower] {
+			continue
+		}
+		seen[lower] = true
+		if cur, ok := m.prices[lower]; ok && cur.Source == domain.ModelPriceSourceManual {
+			skippedManual++
+			continue
+		}
+		cp := it
+		cp.Source = domain.ModelPriceSourceCatalog
+		m.prices[lower] = cp
+		upserted++
+	}
+	for lower, cur := range m.prices {
+		if cur.Source == domain.ModelPriceSourceCatalog && !seen[lower] {
+			delete(m.prices, lower)
+			removed++
+		}
+	}
+	return upserted, removed, skippedManual, nil
 }
 
 type noopRouting struct {
@@ -862,5 +928,95 @@ func TestFetchModelsPreview_ProtocolsAndNewAPIFallback(t *testing.T) {
 	naRes, err := svc.FetchModelsPreview(ctx, FetchModelsPreviewInput{UpstreamID: "up_na_models"})
 	if err != nil || naRes.Source != "new_api:user_models" || !reflect.DeepEqual(naRes.Models, []string{"deepseek-r1", "gpt-4.1"}) {
 		t.Fatalf("FetchModelsPreview New-API fallback failed: res=%+v err=%v", naRes, err)
+	}
+}
+
+func TestSyncPricingCatalog_CCHPFormatsAndManualOverride(t *testing.T) {
+	ctx := context.Background()
+	st := newMemSyncStore()
+	st.prices["gpt-5.6-sol"] = domain.ModelPrice{
+		ID:               "mp_manual_sol",
+		ModelPattern:     "gpt-5.6-sol",
+		Vendor:           "openai",
+		InputPerMillion:  5.0,
+		OutputPerMillion: 30.0,
+		CacheReadRatio:   0.1,
+		CacheWriteRatio:  1.25,
+		Source:           domain.ModelPriceSourceManual,
+	}
+
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"schema": "cchp.pricing-table/v1",
+			"version": "5b8aa7b33c5cc1dd",
+			"refreshed_at": "2026-11-27T09:05:30.660Z",
+			"providers": {"openai": {"name": "OpenAI"}},
+			"models": [
+				{
+					"slug": "openai/gpt-6.2-sol",
+					"model_name": "gpt-6.2-sol",
+					"vendor": "openai",
+					"pricing": [
+						{"provider": "openrouter", "official": false, "variant_kind": "regional", "region": "eu", "charges": {"prompt": {"unit": "per_M_tokens", "price": "3"}, "completion": {"unit": "per_M_tokens", "price": "15"}}},
+						{"provider": "openai", "official": true, "variant_kind": "standard", "charges": {"prompt": {"unit": "per_M_tokens", "price": "2"}, "completion": {"unit": "per_M_tokens", "price": "10"}, "cache_read": {"unit": "per_M_tokens", "price": "0.1"}, "cache_write": {"unit": "per_M_tokens", "price": "2.5"}}}
+					]
+				},
+				{
+					"slug": "openai/gpt-5.6-sol",
+					"model_name": "gpt-5.6-sol",
+					"vendor": "openai",
+					"pricing": [
+						{"provider": "openai", "official": true, "variant_kind": "standard", "charges": {"prompt": {"unit": "per_M_tokens", "price": "4"}, "completion": {"unit": "per_M_tokens", "price": "20"}, "cache_read": {"unit": "per_M_tokens", "price": "0.4"}, "cache_write": {"unit": "per_M_tokens", "price": "5"}}}
+					]
+				},
+				{
+					"modelName": "claude-fable-5-1",
+					"charges": {"prompt": {"unit": "per_M_tokens", "price": 10}, "completion": {"unit": "per_M_tokens", "price": 50}, "cache_read": {"unit": "per_M_tokens", "price": 0.25}, "cache_write": {"unit": "per_M_tokens", "price": 12.5}}
+				},
+				{
+					"model_name": "gpt-image-2",
+					"vendor": "openai",
+					"pricing": [{"provider": "openai", "charges": {"image_output": {"unit": "per_image", "price": "0.08"}}}]
+				}
+			]
+		}`))
+	}))
+	defer catalogSrv.Close()
+
+	st.priceSync.CatalogURL = catalogSrv.URL
+	st.priceSync.AutoSyncEnabled = true
+	rt := &noopRouting{}
+	fixedNow := time.Date(2026, 12, 5, 14, 0, 0, 0, time.UTC)
+	svc := NewService(st, rt, WithNowFn(func() time.Time { return fixedNow }))
+
+	res, err := svc.SyncPricingCatalog(ctx)
+	if err != nil {
+		t.Fatalf("SyncPricingCatalog failed: %v", err)
+	}
+	if res.UpsertedCount != 2 || res.SkippedManualCount != 1 || res.RemovedCount != 0 {
+		t.Fatalf("unexpected sync counts: %+v", res)
+	}
+	if res.Settings.CatalogVersion != "5b8aa7b33c5cc1dd" || res.Settings.LastSyncStatus != "ok" {
+		t.Fatalf("unexpected sync settings state: %+v", res.Settings)
+	}
+	if rt.ReloadCount() != 1 {
+		t.Fatalf("expected routing reload 1, got %d", rt.ReloadCount())
+	}
+
+	gpt62 := st.prices["gpt-6.2-sol"]
+	if gpt62.InputPerMillion != 2 || gpt62.OutputPerMillion != 10 || gpt62.CacheReadRatio != 0.05 || gpt62.CacheWriteRatio != 1.25 {
+		t.Fatalf("gpt-6.2-sol parsed improperly: %+v", gpt62)
+	}
+	fable := st.prices["claude-fable-5-1"]
+	if fable.Vendor != "anthropic" || fable.InputPerMillion != 10 || fable.CacheReadRatio != 0.025 {
+		t.Fatalf("claude-fable-5-1 parsed improperly: %+v", fable)
+	}
+	manualSol := st.prices["gpt-5.6-sol"]
+	if manualSol.InputPerMillion != 5.0 || manualSol.Source != domain.ModelPriceSourceManual {
+		t.Fatalf("manual gpt-5.6-sol override was clobbered: %+v", manualSol)
+	}
+	if _, hasImg := st.prices["gpt-image-2"]; hasImg {
+		t.Fatalf("non-token per_image model should not enter token model_prices")
 	}
 }

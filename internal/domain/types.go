@@ -350,6 +350,15 @@ func EffectiveKeyCostMultiplier(u *Upstream, k *UpstreamKey) float64 {
 	return upMult * keyMult
 }
 
+const (
+	DefaultPricingCatalogURL             = "https://cch-plus.com/pricing/v1/models.json"
+	DefaultPricingCatalogIntervalMinutes = 360
+
+	ModelPriceSourceManual  = "manual"
+	ModelPriceSourceCatalog = "catalog"
+	ModelPriceSourceSeed    = "seed"
+)
+
 type ModelPrice struct {
 	ID               string    `json:"id"`
 	ModelPattern     string    `json:"model_pattern"`
@@ -358,7 +367,35 @@ type ModelPrice struct {
 	OutputPerMillion float64   `json:"output_per_million"`
 	CacheReadRatio   float64   `json:"cache_read_ratio"`
 	CacheWriteRatio  float64   `json:"cache_write_ratio"`
+	Source           string    `json:"source"`
 	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type ModelPriceSyncSettings struct {
+	CatalogURL         string     `json:"catalog_url"`
+	AutoSyncEnabled    bool       `json:"auto_sync_enabled"`
+	IntervalMinutes    int        `json:"interval_minutes"`
+	CatalogVersion     string     `json:"catalog_version,omitempty"`
+	CatalogRefreshedAt string     `json:"catalog_refreshed_at,omitempty"`
+	SyncedCount        int        `json:"synced_count,omitempty"`
+	LastSyncedAt       *time.Time `json:"last_synced_at,omitempty"`
+	LastSyncStatus     string     `json:"last_sync_status,omitempty"`
+	LastSyncMessage    string     `json:"last_sync_message,omitempty"`
+}
+
+func DefaultModelPriceSyncSettings() ModelPriceSyncSettings {
+	return ModelPriceSyncSettings{
+		CatalogURL:      DefaultPricingCatalogURL,
+		AutoSyncEnabled: true,
+		IntervalMinutes: DefaultPricingCatalogIntervalMinutes,
+	}
+}
+
+type ModelPriceSyncResult struct {
+	UpsertedCount      int                    `json:"upserted_count"`
+	RemovedCount       int                    `json:"removed_count"`
+	SkippedManualCount int                    `json:"skipped_manual_count"`
+	Settings           ModelPriceSyncSettings `json:"settings"`
 }
 
 type ClientKey struct {

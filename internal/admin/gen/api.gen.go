@@ -181,6 +181,27 @@ func (e LiveRouteFlowState) Valid() bool {
 	}
 }
 
+// Defines values for ModelPriceSyncSettingsViewLastSyncStatus.
+const (
+	ModelPriceSyncSettingsViewLastSyncStatusEmpty ModelPriceSyncSettingsViewLastSyncStatus = ""
+	ModelPriceSyncSettingsViewLastSyncStatusError ModelPriceSyncSettingsViewLastSyncStatus = "error"
+	ModelPriceSyncSettingsViewLastSyncStatusOk    ModelPriceSyncSettingsViewLastSyncStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the ModelPriceSyncSettingsViewLastSyncStatus enum.
+func (e ModelPriceSyncSettingsViewLastSyncStatus) Valid() bool {
+	switch e {
+	case ModelPriceSyncSettingsViewLastSyncStatusEmpty:
+		return true
+	case ModelPriceSyncSettingsViewLastSyncStatusError:
+		return true
+	case ModelPriceSyncSettingsViewLastSyncStatusOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelPriceUpsertRequestVendor.
 const (
 	ModelPriceUpsertRequestVendorAnthropic ModelPriceUpsertRequestVendor = "anthropic"
@@ -199,6 +220,27 @@ func (e ModelPriceUpsertRequestVendor) Valid() bool {
 	case ModelPriceUpsertRequestVendorGemini:
 		return true
 	case ModelPriceUpsertRequestVendorOpenai:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelPriceViewSource.
+const (
+	ModelPriceViewSourceCatalog ModelPriceViewSource = "catalog"
+	ModelPriceViewSourceManual  ModelPriceViewSource = "manual"
+	ModelPriceViewSourceSeed    ModelPriceViewSource = "seed"
+)
+
+// Valid indicates whether the value is a known member of the ModelPriceViewSource enum.
+func (e ModelPriceViewSource) Valid() bool {
+	switch e {
+	case ModelPriceViewSourceCatalog:
+		return true
+	case ModelPriceViewSourceManual:
+		return true
+	case ModelPriceViewSourceSeed:
 		return true
 	default:
 		return false
@@ -333,22 +375,22 @@ func (e RollbackTargetKind) Valid() bool {
 
 // Defines values for RoutingStrategy.
 const (
-	AutoCost    RoutingStrategy = "auto_cost"
-	AutoSpeed   RoutingStrategy = "auto_speed"
-	AutoSuccess RoutingStrategy = "auto_success"
-	Manual      RoutingStrategy = "manual"
+	RoutingStrategyAutoCost    RoutingStrategy = "auto_cost"
+	RoutingStrategyAutoSpeed   RoutingStrategy = "auto_speed"
+	RoutingStrategyAutoSuccess RoutingStrategy = "auto_success"
+	RoutingStrategyManual      RoutingStrategy = "manual"
 )
 
 // Valid indicates whether the value is a known member of the RoutingStrategy enum.
 func (e RoutingStrategy) Valid() bool {
 	switch e {
-	case AutoCost:
+	case RoutingStrategyAutoCost:
 		return true
-	case AutoSpeed:
+	case RoutingStrategyAutoSpeed:
 		return true
-	case AutoSuccess:
+	case RoutingStrategyAutoSuccess:
 		return true
-	case Manual:
+	case RoutingStrategyManual:
 		return true
 	default:
 		return false
@@ -940,6 +982,37 @@ type ModelPriceListResponse struct {
 	Items []ModelPriceView `json:"items"`
 }
 
+// ModelPriceSyncResultResponse defines model for ModelPriceSyncResultResponse.
+type ModelPriceSyncResultResponse struct {
+	RemovedCount       int                        `json:"removedCount"`
+	Settings           ModelPriceSyncSettingsView `json:"settings"`
+	SkippedManualCount int                        `json:"skippedManualCount"`
+	UpsertedCount      int                        `json:"upsertedCount"`
+}
+
+// ModelPriceSyncSettingsUpdateRequest defines model for ModelPriceSyncSettingsUpdateRequest.
+type ModelPriceSyncSettingsUpdateRequest struct {
+	AutoSyncEnabled bool   `json:"autoSyncEnabled"`
+	CatalogUrl      string `json:"catalogUrl"`
+	IntervalMinutes int    `json:"intervalMinutes"`
+}
+
+// ModelPriceSyncSettingsView defines model for ModelPriceSyncSettingsView.
+type ModelPriceSyncSettingsView struct {
+	AutoSyncEnabled    bool                                      `json:"autoSyncEnabled"`
+	CatalogRefreshedAt *string                                   `json:"catalogRefreshedAt,omitempty"`
+	CatalogUrl         string                                    `json:"catalogUrl"`
+	CatalogVersion     *string                                   `json:"catalogVersion,omitempty"`
+	IntervalMinutes    int                                       `json:"intervalMinutes"`
+	LastSyncMessage    *string                                   `json:"lastSyncMessage,omitempty"`
+	LastSyncStatus     *ModelPriceSyncSettingsViewLastSyncStatus `json:"lastSyncStatus,omitempty"`
+	LastSyncedAt       *time.Time                                `json:"lastSyncedAt,omitempty"`
+	SyncedCount        *int                                      `json:"syncedCount,omitempty"`
+}
+
+// ModelPriceSyncSettingsViewLastSyncStatus defines model for ModelPriceSyncSettingsView.LastSyncStatus.
+type ModelPriceSyncSettingsViewLastSyncStatus string
+
 // ModelPriceUpsertRequest defines model for ModelPriceUpsertRequest.
 type ModelPriceUpsertRequest struct {
 	CacheReadRatio   *float64                      `json:"cacheReadRatio,omitempty"`
@@ -955,15 +1028,19 @@ type ModelPriceUpsertRequestVendor string
 
 // ModelPriceView defines model for ModelPriceView.
 type ModelPriceView struct {
-	CacheReadRatio   float64   `json:"cacheReadRatio"`
-	CacheWriteRatio  float64   `json:"cacheWriteRatio"`
-	Id               string    `json:"id"`
-	InputPerMillion  float64   `json:"inputPerMillion"`
-	ModelPattern     string    `json:"modelPattern"`
-	OutputPerMillion float64   `json:"outputPerMillion"`
-	UpdatedAt        time.Time `json:"updatedAt"`
-	Vendor           string    `json:"vendor"`
+	CacheReadRatio   float64              `json:"cacheReadRatio"`
+	CacheWriteRatio  float64              `json:"cacheWriteRatio"`
+	Id               string               `json:"id"`
+	InputPerMillion  float64              `json:"inputPerMillion"`
+	ModelPattern     string               `json:"modelPattern"`
+	OutputPerMillion float64              `json:"outputPerMillion"`
+	Source           ModelPriceViewSource `json:"source"`
+	UpdatedAt        time.Time            `json:"updatedAt"`
+	Vendor           string               `json:"vendor"`
 }
+
+// ModelPriceViewSource defines model for ModelPriceView.Source.
+type ModelPriceViewSource string
 
 // NewApiGroupPreviewItem defines model for NewApiGroupPreviewItem.
 type NewApiGroupPreviewItem struct {
@@ -1812,6 +1889,9 @@ type SimulateRouteGroupJSONRequestBody = SimulateRouteRequest
 // UpsertModelPriceJSONRequestBody defines body for UpsertModelPrice for application/json ContentType.
 type UpsertModelPriceJSONRequestBody = ModelPriceUpsertRequest
 
+// UpdateModelPriceSyncSettingsJSONRequestBody defines body for UpdateModelPriceSyncSettings for application/json ContentType.
+type UpdateModelPriceSyncSettingsJSONRequestBody = ModelPriceSyncSettingsUpdateRequest
+
 // UpdateServerChanMaxSettingsJSONRequestBody defines body for UpdateServerChanMaxSettings for application/json ContentType.
 type UpdateServerChanMaxSettingsJSONRequestBody = ServerChanMaxSettingsUpdateRequest
 
@@ -1916,6 +1996,15 @@ type ServerInterface interface {
 
 	// (POST /model-prices)
 	UpsertModelPrice(w http.ResponseWriter, r *http.Request)
+
+	// (POST /model-prices/sync)
+	SyncModelPricesNow(w http.ResponseWriter, r *http.Request)
+
+	// (GET /model-prices/sync-settings)
+	GetModelPriceSyncSettings(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /model-prices/sync-settings)
+	UpdateModelPriceSyncSettings(w http.ResponseWriter, r *http.Request)
 
 	// (DELETE /model-prices/{priceId})
 	DeleteModelPrice(w http.ResponseWriter, r *http.Request, priceId string)
@@ -2117,6 +2206,21 @@ func (_ Unimplemented) ListModelPrices(w http.ResponseWriter, r *http.Request) {
 
 // (POST /model-prices)
 func (_ Unimplemented) UpsertModelPrice(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /model-prices/sync)
+func (_ Unimplemented) SyncModelPricesNow(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /model-prices/sync-settings)
+func (_ Unimplemented) GetModelPriceSyncSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PUT /model-prices/sync-settings)
+func (_ Unimplemented) UpdateModelPriceSyncSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2828,6 +2932,48 @@ func (siw *ServerInterfaceWrapper) UpsertModelPrice(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpsertModelPrice(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SyncModelPricesNow operation middleware
+func (siw *ServerInterfaceWrapper) SyncModelPricesNow(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SyncModelPricesNow(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetModelPriceSyncSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetModelPriceSyncSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetModelPriceSyncSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateModelPriceSyncSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateModelPriceSyncSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateModelPriceSyncSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3776,6 +3922,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Delete(options.BaseURL+"/model-prices/{priceId}", wrapper.DeleteModelPrice)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/model-prices/sync-settings", wrapper.GetModelPriceSyncSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/model-prices/sync-settings", wrapper.UpdateModelPriceSyncSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/model-prices/sync", wrapper.SyncModelPricesNow)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/client-keys", wrapper.ListClientKeys)
 	})
 	r.Group(func(r chi.Router) {
@@ -4369,6 +4524,112 @@ func (response UpsertModelPrice200JSONResponse) VisitUpsertModelPriceResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SyncModelPricesNowRequestObject struct {
+}
+
+type SyncModelPricesNowResponseObject interface {
+	VisitSyncModelPricesNowResponse(w http.ResponseWriter) error
+}
+
+type SyncModelPricesNow200JSONResponse ModelPriceSyncResultResponse
+
+func (response SyncModelPricesNow200JSONResponse) VisitSyncModelPricesNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SyncModelPricesNow400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response SyncModelPricesNow400JSONResponse) VisitSyncModelPricesNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SyncModelPricesNow502JSONResponse ApiError
+
+func (response SyncModelPricesNow502JSONResponse) VisitSyncModelPricesNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModelPriceSyncSettingsRequestObject struct {
+}
+
+type GetModelPriceSyncSettingsResponseObject interface {
+	VisitGetModelPriceSyncSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetModelPriceSyncSettings200JSONResponse ModelPriceSyncSettingsView
+
+func (response GetModelPriceSyncSettings200JSONResponse) VisitGetModelPriceSyncSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateModelPriceSyncSettingsRequestObject struct {
+	Body *UpdateModelPriceSyncSettingsJSONRequestBody
+}
+
+type UpdateModelPriceSyncSettingsResponseObject interface {
+	VisitUpdateModelPriceSyncSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateModelPriceSyncSettings200JSONResponse ModelPriceSyncSettingsView
+
+func (response UpdateModelPriceSyncSettings200JSONResponse) VisitUpdateModelPriceSyncSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateModelPriceSyncSettings400JSONResponse struct{ ErrorResponseJSONResponse }
+
+func (response UpdateModelPriceSyncSettings400JSONResponse) VisitUpdateModelPriceSyncSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ErrorResponseJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5516,6 +5777,15 @@ type StrictServerInterface interface {
 	// (POST /model-prices)
 	UpsertModelPrice(ctx context.Context, request UpsertModelPriceRequestObject) (UpsertModelPriceResponseObject, error)
 
+	// (POST /model-prices/sync)
+	SyncModelPricesNow(ctx context.Context, request SyncModelPricesNowRequestObject) (SyncModelPricesNowResponseObject, error)
+
+	// (GET /model-prices/sync-settings)
+	GetModelPriceSyncSettings(ctx context.Context, request GetModelPriceSyncSettingsRequestObject) (GetModelPriceSyncSettingsResponseObject, error)
+
+	// (PUT /model-prices/sync-settings)
+	UpdateModelPriceSyncSettings(ctx context.Context, request UpdateModelPriceSyncSettingsRequestObject) (UpdateModelPriceSyncSettingsResponseObject, error)
+
 	// (DELETE /model-prices/{priceId})
 	DeleteModelPrice(ctx context.Context, request DeleteModelPriceRequestObject) (DeleteModelPriceResponseObject, error)
 
@@ -6212,6 +6482,85 @@ func (sh *strictHandler) UpsertModelPrice(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpsertModelPriceResponseObject); ok {
 		if err := validResponse.VisitUpsertModelPriceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SyncModelPricesNow operation middleware
+func (sh *strictHandler) SyncModelPricesNow(w http.ResponseWriter, r *http.Request) {
+	var request SyncModelPricesNowRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SyncModelPricesNow(ctx, request.(SyncModelPricesNowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SyncModelPricesNow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SyncModelPricesNowResponseObject); ok {
+		if err := validResponse.VisitSyncModelPricesNowResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetModelPriceSyncSettings operation middleware
+func (sh *strictHandler) GetModelPriceSyncSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetModelPriceSyncSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetModelPriceSyncSettings(ctx, request.(GetModelPriceSyncSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetModelPriceSyncSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetModelPriceSyncSettingsResponseObject); ok {
+		if err := validResponse.VisitGetModelPriceSyncSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateModelPriceSyncSettings operation middleware
+func (sh *strictHandler) UpdateModelPriceSyncSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateModelPriceSyncSettingsRequestObject
+
+	var body UpdateModelPriceSyncSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateModelPriceSyncSettings(ctx, request.(UpdateModelPriceSyncSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateModelPriceSyncSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateModelPriceSyncSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateModelPriceSyncSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

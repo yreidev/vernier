@@ -37,6 +37,7 @@ type fakeStore struct {
 	errorRules    map[string]domain.ErrorRule
 	logs          map[string]domain.RequestLog
 	scmax         *domain.ServerChanMaxSettings
+	priceSync     *domain.ModelPriceSyncSettings
 	lastLogFilter LogFilter
 	overview      OverviewStats
 }
@@ -549,6 +550,100 @@ func (f *fakeStore) DeleteModelPrice(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	delete(f.prices, id)
 	return nil
+}
+
+func (f *fakeStore) GetModelPriceSyncSettings(_ context.Context) (*domain.ModelPriceSyncSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.priceSync == nil {
+		def := domain.DefaultModelPriceSyncSettings()
+		def.AutoSyncEnabled = false
+		return &def, nil
+	}
+	cp := *f.priceSync
+	return &cp, nil
+}
+
+func (f *fakeStore) SaveModelPriceSyncSettings(_ context.Context, in *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cur := domain.DefaultModelPriceSyncSettings()
+	if f.priceSync != nil {
+		cur = *f.priceSync
+	}
+	cur.CatalogURL = in.CatalogURL
+	cur.AutoSyncEnabled = in.AutoSyncEnabled
+	cur.IntervalMinutes = in.IntervalMinutes
+	f.priceSync = &cur
+	cp := cur
+	return &cp, nil
+}
+
+func (f *fakeStore) UpdateModelPriceSyncState(_ context.Context, state *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cur := domain.DefaultModelPriceSyncSettings()
+	if f.priceSync != nil {
+		cur = *f.priceSync
+	}
+	if state.LastSyncedAt != nil {
+		t := state.LastSyncedAt.UTC()
+		cur.LastSyncedAt = &t
+	}
+	cur.LastSyncStatus = state.LastSyncStatus
+	cur.LastSyncMessage = state.LastSyncMessage
+	if state.CatalogVersion != "" {
+		cur.CatalogVersion = state.CatalogVersion
+	}
+	if state.CatalogRefreshedAt != "" {
+		cur.CatalogRefreshedAt = state.CatalogRefreshedAt
+	}
+	if state.SyncedCount > 0 || state.LastSyncStatus == "ok" {
+		cur.SyncedCount = state.SyncedCount
+	}
+	f.priceSync = &cur
+	cp := cur
+	return &cp, nil
+}
+
+func (f *fakeStore) SyncCatalogModelPrices(_ context.Context, items []domain.ModelPrice) (int, int, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	byLower := make(map[string]domain.ModelPrice, len(f.prices))
+	for _, p := range f.prices {
+		byLower[strings.ToLower(p.ModelPattern)] = p
+	}
+	seen := make(map[string]bool, len(items))
+	var upserted, removed, skippedManual int
+	for _, it := range items {
+		lower := strings.ToLower(strings.TrimSpace(it.ModelPattern))
+		if lower == "" || seen[lower] {
+			continue
+		}
+		seen[lower] = true
+		if cur, ok := byLower[lower]; ok && cur.Source == domain.ModelPriceSourceManual {
+			skippedManual++
+			continue
+		}
+		id := domain.NewID("mp")
+		if cur, ok := byLower[lower]; ok && cur.ID != "" {
+			id = cur.ID
+		}
+		cp := it
+		cp.ID = id
+		cp.Source = domain.ModelPriceSourceCatalog
+		cp.UpdatedAt = time.Now().UTC()
+		f.prices[id] = cp
+		upserted++
+	}
+	for id, cur := range f.prices {
+		lower := strings.ToLower(cur.ModelPattern)
+		if cur.Source == domain.ModelPriceSourceCatalog && !seen[lower] {
+			delete(f.prices, id)
+			removed++
+		}
+	}
+	return upserted, removed, skippedManual, nil
 }
 
 func (f *fakeStore) ListClientKeys(_ context.Context) ([]domain.ClientKey, error) {
@@ -1125,7 +1220,7 @@ func TestAdmin_SimulateRouteGroupAndLogs(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &simResp); err != nil {
 		t.Fatalf("decode simulate response: %v", err)
 	}
-	if simResp.EffectiveStrategy != gen.AutoSpeed {
+	if simResp.EffectiveStrategy != gen.RoutingStrategyAutoSpeed {
 		t.Fatalf("expected auto_speed override, got %q", simResp.EffectiveStrategy)
 	}
 	if len(simResp.Candidates) != 2 {
@@ -1212,7 +1307,7 @@ func TestAdmin_GroupsPricesSessionsAndKeyUpdates(t *testing.T) {
 	}
 	var grp gen.RouteGroupView
 	_ = json.Unmarshal(rec.Body.Bytes(), &grp)
-	if grp.RoutingStrategy != gen.Manual || len(grp.Bindings) != 1 {
+	if grp.RoutingStrategy != gen.RoutingStrategyManual || len(grp.Bindings) != 1 {
 		t.Fatalf("unexpected group view: %+v", grp)
 	}
 
@@ -1244,8 +1339,34 @@ func TestAdmin_GroupsPricesSessionsAndKeyUpdates(t *testing.T) {
 	}
 	var mp gen.ModelPriceView
 	_ = json.Unmarshal(rec.Body.Bytes(), &mp)
-	if mp.CacheReadRatio != 0.1 || mp.CacheWriteRatio != 1.25 {
-		t.Fatalf("expected default cache ratios 0.1 / 1.25, got %v / %v", mp.CacheReadRatio, mp.CacheWriteRatio)
+	if mp.CacheReadRatio != 0.1 || mp.CacheWriteRatio != 1.25 || mp.Source != gen.ModelPriceViewSourceManual {
+		t.Fatalf("expected default cache ratios 0.1 / 1.25 and manual source, got %+v", mp)
+	}
+
+	rec = doJSON(http.MethodGet, "/api/admin/model-prices/sync-settings", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get price sync settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"schema":"cchp.pricing-table/v1","version":"vtest1","models":[{"model_name":"gpt-6.2-sol","vendor":"openai","pricing":[{"provider":"openai","official":true,"charges":{"prompt":{"unit":"per_M_tokens","price":"2"},"completion":{"unit":"per_M_tokens","price":"10"},"cache_read":{"unit":"per_M_tokens","price":"0.1"},"cache_write":{"unit":"per_M_tokens","price":"2.5"}}}]}]}`))
+	}))
+	defer catalogSrv.Close()
+
+	rec = doJSON(http.MethodPut, "/api/admin/model-prices/sync-settings", `{"catalogUrl":"`+catalogSrv.URL+`","autoSyncEnabled":true,"intervalMinutes":180}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put price sync settings expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doJSON(http.MethodPost, "/api/admin/model-prices/sync", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sync prices expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var syncRes gen.ModelPriceSyncResultResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &syncRes)
+	if syncRes.UpsertedCount != 1 || syncRes.Settings.CatalogVersion == nil || *syncRes.Settings.CatalogVersion != "vtest1" {
+		t.Fatalf("unexpected sync response: %+v", syncRes)
 	}
 
 	rec = doJSON(http.MethodGet, "/api/admin/model-prices", "")

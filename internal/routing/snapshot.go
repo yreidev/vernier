@@ -869,12 +869,48 @@ func (s *Snapshot) matchPriceNormalized(lowerModel string) (domain.ModelPrice, b
 	if p, ok := s.pricesExact[lowerModel]; ok {
 		return p, true
 	}
+	// Strip standard snapshot date suffix (-YYYYMMDD or -YYYY-MM-DD) before falling back to wildcards.
+	if base, ok := stripModelDateSuffix(lowerModel); ok {
+		if p, ok := s.pricesExact[base]; ok {
+			return p, true
+		}
+	}
 	for _, cp := range s.pricesWildcard {
 		if ok, err := doublestar.Match(cp.patternLower, lowerModel); err == nil && ok {
 			return cp.price, true
 		}
 	}
 	return domain.ModelPrice{}, false
+}
+
+func isASCIIDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func stripModelDateSuffix(lowerModel string) (string, bool) {
+	// Match "-20YY-MM-DD" (11 chars)
+	if n := len(lowerModel); n > 11 && lowerModel[n-11] == '-' && lowerModel[n-6] == '-' && lowerModel[n-3] == '-' {
+		yr, mo, dy := lowerModel[n-10:n-6], lowerModel[n-5:n-3], lowerModel[n-2:]
+		if strings.HasPrefix(yr, "20") && isASCIIDigits(yr) && isASCIIDigits(mo) && isASCIIDigits(dy) {
+			return lowerModel[:n-11], true
+		}
+	}
+	// Match "-20YYMMDD" (9 chars)
+	if n := len(lowerModel); n > 9 && lowerModel[n-9] == '-' {
+		ymd := lowerModel[n-8:]
+		if strings.HasPrefix(ymd, "20") && isASCIIDigits(ymd) {
+			return lowerModel[:n-9], true
+		}
+	}
+	return "", false
 }
 
 func resolveModelRewrite(requested string, groupRewrites, upstreamAliases map[string]string) (string, bool) {

@@ -71,6 +71,10 @@ export type SimulateRouteResponse = components["schemas"]["SimulateRouteResponse
 export type CandidateScoreTrace = components["schemas"]["CandidateScoreTrace"];
 export type ModelPriceView = components["schemas"]["ModelPriceView"];
 export type ModelPriceUpsertRequest = components["schemas"]["ModelPriceUpsertRequest"];
+export type ModelPriceSyncSettingsView = components["schemas"]["ModelPriceSyncSettingsView"];
+export type ModelPriceSyncSettingsUpdateRequest =
+  components["schemas"]["ModelPriceSyncSettingsUpdateRequest"];
+export type ModelPriceSyncResultResponse = components["schemas"]["ModelPriceSyncResultResponse"];
 export type ClientKeyView = components["schemas"]["ClientKeyView"];
 export type ClientKeyUpsertRequest = components["schemas"]["ClientKeyUpsertRequest"];
 export type ClientKeyCreateResponse = components["schemas"]["ClientKeyCreateResponse"];

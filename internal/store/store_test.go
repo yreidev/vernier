@@ -366,6 +366,67 @@ func TestDefaultSeedAndFullCRUD_SQLiteMemory(t *testing.T) {
 		t.Fatalf("DeleteModelPrice: %v", err)
 	}
 
+	// 5b. SyncCatalogModelPrices preserves manual overrides & settings round-trip.
+	defSyncCfg, err := s.GetModelPriceSyncSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetModelPriceSyncSettings default: %v", err)
+	}
+	if defSyncCfg.CatalogURL != domain.DefaultPricingCatalogURL || !defSyncCfg.AutoSyncEnabled {
+		t.Fatalf("unexpected default sync settings: %+v", defSyncCfg)
+	}
+	savedSyncCfg, err := s.SaveModelPriceSyncSettings(ctx, &domain.ModelPriceSyncSettings{
+		CatalogURL:      "https://cch-plus.com/pricing/v1/models.json",
+		AutoSyncEnabled: true,
+		IntervalMinutes: 180,
+	})
+	if err != nil || savedSyncCfg.IntervalMinutes != 180 {
+		t.Fatalf("SaveModelPriceSyncSettings: cfg=%+v err=%v", savedSyncCfg, err)
+	}
+	manualSol, err := s.UpsertModelPrice(ctx, &domain.ModelPrice{
+		ModelPattern:     "gpt-5.6-sol",
+		Vendor:           "openai",
+		InputPerMillion:  5.0,
+		OutputPerMillion: 30.0,
+		CacheReadRatio:   0.1,
+		CacheWriteRatio:  1.25,
+	})
+	if err != nil || manualSol.Source != domain.ModelPriceSourceManual {
+		t.Fatalf("UpsertModelPrice manual: got=%+v err=%v", manualSol, err)
+	}
+	upCnt, rmCnt, skipCnt, err := s.SyncCatalogModelPrices(ctx, []domain.ModelPrice{
+		{ModelPattern: "gpt-5.6-sol", Vendor: "openai", InputPerMillion: 4.0, OutputPerMillion: 20.0, CacheReadRatio: 0.1, CacheWriteRatio: 1.25},
+		{ModelPattern: "gpt-6.2-sol", Vendor: "openai", InputPerMillion: 2.0, OutputPerMillion: 10.0, CacheReadRatio: 0.05, CacheWriteRatio: 1.25},
+		{ModelPattern: "obsolete-catalog-model", Vendor: "default", InputPerMillion: 1.0, OutputPerMillion: 2.0, CacheReadRatio: 0.1, CacheWriteRatio: 1.0},
+	})
+	if err != nil || upCnt != 2 || rmCnt != 0 || skipCnt != 1 {
+		t.Fatalf("SyncCatalogModelPrices #1: up=%d rm=%d skip=%d err=%v", upCnt, rmCnt, skipCnt, err)
+	}
+	upCnt2, rmCnt2, skipCnt2, err := s.SyncCatalogModelPrices(ctx, []domain.ModelPrice{
+		{ModelPattern: "gpt-6.2-sol", Vendor: "openai", InputPerMillion: 2.0, OutputPerMillion: 10.0, CacheReadRatio: 0.05, CacheWriteRatio: 1.25},
+	})
+	if err != nil || upCnt2 != 1 || rmCnt2 != 1 || skipCnt2 != 0 {
+		t.Fatalf("SyncCatalogModelPrices #2: up=%d rm=%d skip=%d err=%v", upCnt2, rmCnt2, skipCnt2, err)
+	}
+	afterCatalog, err := s.ListModelPrices(ctx)
+	if err != nil {
+		t.Fatalf("ListModelPrices after sync: %v", err)
+	}
+	byPat := map[string]domain.ModelPrice{}
+	for _, p := range afterCatalog {
+		byPat[p.ModelPattern] = p
+	}
+	if byPat["gpt-5.6-sol"].InputPerMillion != 5.0 || byPat["gpt-5.6-sol"].Source != domain.ModelPriceSourceManual {
+		t.Fatalf("manual override was overwritten: %+v", byPat["gpt-5.6-sol"])
+	}
+	if byPat["gpt-6.2-sol"].CacheReadRatio != 0.05 || byPat["gpt-6.2-sol"].Source != domain.ModelPriceSourceCatalog {
+		t.Fatalf("catalog model mismatch: %+v", byPat["gpt-6.2-sol"])
+	}
+	if _, exists := byPat["obsolete-catalog-model"]; exists {
+		t.Fatalf("stale catalog model was not removed")
+	}
+	_ = s.DeleteModelPrice(ctx, manualSol.ID)
+	_ = s.DeleteModelPrice(ctx, byPat["gpt-6.2-sol"].ID)
+
 	// 6. ClientKeys CRUD & hash lookup.
 	ck, plainToken, err := s.CreateClientKey(ctx, &domain.ClientKey{
 		Name:            "claude-code-laptop",

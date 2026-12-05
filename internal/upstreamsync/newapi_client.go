@@ -55,6 +55,10 @@ type Store interface {
 	UpdateUpstreamBalanceSnapshot(ctx context.Context, upstreamID string, snap *domain.BalanceSnapshot) error
 	UpdateUpstreamKeyBalanceSnapshot(ctx context.Context, keyID string, snap *domain.BalanceSnapshot) error
 	SetUpstreamKeyEnabled(ctx context.Context, keyID string, enabled bool) error
+
+	GetModelPriceSyncSettings(ctx context.Context) (*domain.ModelPriceSyncSettings, error)
+	UpdateModelPriceSyncState(ctx context.Context, state *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error)
+	SyncCatalogModelPrices(ctx context.Context, items []domain.ModelPrice) (upserted int, removed int, skippedManual int, err error)
 }
 
 // Option customizes a Service instance.

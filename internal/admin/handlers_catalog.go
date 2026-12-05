@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
+
 	"github.com/yreidev/vernier/internal/admin/gen"
 	"github.com/yreidev/vernier/internal/domain"
-	"strings"
+	"github.com/yreidev/vernier/internal/upstreamsync"
 )
 
 func (s *Server) ListErrorRules(ctx context.Context, _ gen.ListErrorRulesRequestObject) (gen.ListErrorRulesResponseObject, error) {
@@ -174,6 +177,7 @@ func (s *Server) UpsertModelPrice(ctx context.Context, request gen.UpsertModelPr
 		OutputPerMillion: b.OutputPerMillion,
 		CacheReadRatio:   derefFloatDefault(b.CacheReadRatio, 0.1),
 		CacheWriteRatio:  derefFloatDefault(b.CacheWriteRatio, 1.25),
+		Source:           domain.ModelPriceSourceManual,
 		UpdatedAt:        s.nowFn().UTC(),
 	}
 	if err := s.store.UpsertModelPrice(ctx, p); err != nil {
@@ -189,6 +193,74 @@ func (s *Server) DeleteModelPrice(ctx context.Context, request gen.DeleteModelPr
 	}
 	s.reloadRouting(ctx)
 	return gen.DeleteModelPrice204Response{}, nil
+}
+
+func (s *Server) GetModelPriceSyncSettings(ctx context.Context, _ gen.GetModelPriceSyncSettingsRequestObject) (gen.GetModelPriceSyncSettingsResponseObject, error) {
+	cfg, err := s.store.GetModelPriceSyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelPriceSyncSettings200JSONResponse(toModelPriceSyncSettingsView(cfg)), nil
+}
+
+func (s *Server) UpdateModelPriceSyncSettings(ctx context.Context, request gen.UpdateModelPriceSyncSettingsRequestObject) (gen.UpdateModelPriceSyncSettingsResponseObject, error) {
+	if request.Body == nil {
+		return gen.UpdateModelPriceSyncSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", "request body is required")}, nil
+	}
+	b := request.Body
+	catalogURL := strings.TrimSpace(b.CatalogUrl)
+	if catalogURL == "" {
+		catalogURL = domain.DefaultPricingCatalogURL
+	}
+	parsed, err := url.Parse(catalogURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return gen.UpdateModelPriceSyncSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", "catalogUrl 必须是有效的 http/https 地址")}, nil
+	}
+	interval := b.IntervalMinutes
+	if interval <= 0 {
+		interval = domain.DefaultPricingCatalogIntervalMinutes
+	}
+	if interval < 15 || interval > 10080 {
+		return gen.UpdateModelPriceSyncSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", "intervalMinutes 必须在 15 到 10080 之间")}, nil
+	}
+
+	saved, saveErr := s.store.SaveModelPriceSyncSettings(ctx, &domain.ModelPriceSyncSettings{
+		CatalogURL:      catalogURL,
+		AutoSyncEnabled: b.AutoSyncEnabled,
+		IntervalMinutes: interval,
+	})
+	if saveErr != nil {
+		if errors.Is(saveErr, ErrInvalidInput) {
+			return gen.UpdateModelPriceSyncSettings400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", saveErr.Error())}, nil
+		}
+		return nil, saveErr
+	}
+	return gen.UpdateModelPriceSyncSettings200JSONResponse(toModelPriceSyncSettingsView(saved)), nil
+}
+
+func (s *Server) SyncModelPricesNow(ctx context.Context, _ gen.SyncModelPricesNowRequestObject) (gen.SyncModelPricesNowResponseObject, error) {
+	if s.sync == nil {
+		return gen.SyncModelPricesNow502JSONResponse(gen.ApiError{
+			Code:    "sync_unavailable",
+			Message: "pricing catalog sync service not configured",
+		}), nil
+	}
+	res, err := s.sync.SyncPricingCatalog(ctx)
+	if err != nil {
+		if errors.Is(err, upstreamsync.ErrInvalidInput) || errors.Is(err, ErrInvalidInput) {
+			return gen.SyncModelPricesNow400JSONResponse{ErrorResponseJSONResponse: apiErr("invalid_input", err.Error())}, nil
+		}
+		return gen.SyncModelPricesNow502JSONResponse(gen.ApiError{
+			Code:    "catalog_sync_failed",
+			Message: err.Error(),
+		}), nil
+	}
+	return gen.SyncModelPricesNow200JSONResponse{
+		UpsertedCount:      res.UpsertedCount,
+		RemovedCount:       res.RemovedCount,
+		SkippedManualCount: res.SkippedManualCount,
+		Settings:           toModelPriceSyncSettingsView(&res.Settings),
+	}, nil
 }
 
 // --- Client Keys ---

@@ -404,6 +404,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/model-prices/sync-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getModelPriceSyncSettings"];
+        put: operations["updateModelPriceSyncSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/model-prices/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["syncModelPricesNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/client-keys": {
         parameters: {
             query?: never;
@@ -1420,8 +1452,34 @@ export interface components {
             cacheReadRatio: number;
             /** Format: double */
             cacheWriteRatio: number;
+            /** @enum {string} */
+            source: "manual" | "catalog" | "seed";
             /** Format: date-time */
             updatedAt: string;
+        };
+        ModelPriceSyncSettingsView: {
+            catalogUrl: string;
+            autoSyncEnabled: boolean;
+            intervalMinutes: number;
+            catalogVersion?: string;
+            catalogRefreshedAt?: string;
+            syncedCount?: number;
+            /** Format: date-time */
+            lastSyncedAt?: string;
+            /** @enum {string} */
+            lastSyncStatus?: "" | "ok" | "error";
+            lastSyncMessage?: string;
+        };
+        ModelPriceSyncSettingsUpdateRequest: {
+            catalogUrl: string;
+            autoSyncEnabled: boolean;
+            intervalMinutes: number;
+        };
+        ModelPriceSyncResultResponse: {
+            upsertedCount: number;
+            removedCount: number;
+            skippedManualCount: number;
+            settings: components["schemas"]["ModelPriceSyncSettingsView"];
         };
         ClientKeyListResponse: {
             items: components["schemas"]["ClientKeyView"][];
@@ -2539,6 +2597,73 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    getModelPriceSyncSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Remote pricing catalog sync settings and last run status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPriceSyncSettingsView"];
+                };
+            };
+        };
+    };
+    updateModelPriceSyncSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelPriceSyncSettingsUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated pricing catalog sync settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPriceSyncSettingsView"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+        };
+    };
+    syncModelPricesNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Immediate pricing catalog sync result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelPriceSyncResultResponse"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            502: components["responses"]["ErrorResponse"];
         };
     };
     listClientKeys: {

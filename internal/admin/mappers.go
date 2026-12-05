@@ -454,6 +454,10 @@ func dedupStrings(in []string) []string {
 }
 
 func toModelPriceView(p *domain.ModelPrice) gen.ModelPriceView {
+	src := gen.ModelPriceViewSource(strings.TrimSpace(p.Source))
+	if !src.Valid() {
+		src = gen.ModelPriceViewSourceManual
+	}
 	return gen.ModelPriceView{
 		Id:               p.ID,
 		ModelPattern:     p.ModelPattern,
@@ -462,8 +466,51 @@ func toModelPriceView(p *domain.ModelPrice) gen.ModelPriceView {
 		OutputPerMillion: p.OutputPerMillion,
 		CacheReadRatio:   p.CacheReadRatio,
 		CacheWriteRatio:  p.CacheWriteRatio,
+		Source:           src,
 		UpdatedAt:        p.UpdatedAt,
 	}
+}
+
+func toModelPriceSyncSettingsView(cfg *domain.ModelPriceSyncSettings) gen.ModelPriceSyncSettingsView {
+	if cfg == nil {
+		def := domain.DefaultModelPriceSyncSettings()
+		cfg = &def
+	}
+	urlStr := strings.TrimSpace(cfg.CatalogURL)
+	if urlStr == "" {
+		urlStr = domain.DefaultPricingCatalogURL
+	}
+	interval := cfg.IntervalMinutes
+	if interval < 15 {
+		interval = domain.DefaultPricingCatalogIntervalMinutes
+	}
+	out := gen.ModelPriceSyncSettingsView{
+		CatalogUrl:      urlStr,
+		AutoSyncEnabled: cfg.AutoSyncEnabled,
+		IntervalMinutes: interval,
+		LastSyncedAt:    cfg.LastSyncedAt,
+	}
+	if v := strings.TrimSpace(cfg.CatalogVersion); v != "" {
+		out.CatalogVersion = &v
+	}
+	if r := strings.TrimSpace(cfg.CatalogRefreshedAt); r != "" {
+		out.CatalogRefreshedAt = &r
+	}
+	if cfg.SyncedCount > 0 || cfg.LastSyncStatus == "ok" {
+		cnt := cfg.SyncedCount
+		out.SyncedCount = &cnt
+	}
+	st := gen.ModelPriceSyncSettingsViewLastSyncStatus(strings.TrimSpace(cfg.LastSyncStatus))
+	if !st.Valid() {
+		st = gen.ModelPriceSyncSettingsViewLastSyncStatusEmpty
+	}
+	if st != gen.ModelPriceSyncSettingsViewLastSyncStatusEmpty {
+		out.LastSyncStatus = &st
+	}
+	if msg := strings.TrimSpace(cfg.LastSyncMessage); msg != "" {
+		out.LastSyncMessage = &msg
+	}
+	return out
 }
 
 func (s *Server) toClientKeyView(ck *domain.ClientKey) gen.ClientKeyView {

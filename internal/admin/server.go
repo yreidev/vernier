@@ -97,6 +97,10 @@ type Store interface {
 	ListModelPrices(ctx context.Context) ([]domain.ModelPrice, error)
 	UpsertModelPrice(ctx context.Context, p *domain.ModelPrice) error
 	DeleteModelPrice(ctx context.Context, id string) error
+	GetModelPriceSyncSettings(ctx context.Context) (*domain.ModelPriceSyncSettings, error)
+	SaveModelPriceSyncSettings(ctx context.Context, in *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error)
+	UpdateModelPriceSyncState(ctx context.Context, state *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error)
+	SyncCatalogModelPrices(ctx context.Context, items []domain.ModelPrice) (upserted int, removed int, skippedManual int, err error)
 
 	ListClientKeys(ctx context.Context) ([]domain.ClientKey, error)
 	GetClientKey(ctx context.Context, id string) (*domain.ClientKey, error)

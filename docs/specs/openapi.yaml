@@ -526,6 +526,52 @@ paths:
         "204":
           description: Deleted model price
 
+  /model-prices/sync-settings:
+    get:
+      operationId: getModelPriceSyncSettings
+      tags: [prices]
+      responses:
+        "200":
+          description: Remote pricing catalog sync settings and last run status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPriceSyncSettingsView"
+    put:
+      operationId: updateModelPriceSyncSettings
+      tags: [prices]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelPriceSyncSettingsUpdateRequest"
+      responses:
+        "200":
+          description: Updated pricing catalog sync settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPriceSyncSettingsView"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /model-prices/sync:
+    post:
+      operationId: syncModelPricesNow
+      tags: [prices]
+      responses:
+        "200":
+          description: Immediate pricing catalog sync result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelPriceSyncResultResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "502":
+          $ref: "#/components/responses/ErrorResponse"
+
   /client-keys:
     get:
       operationId: listClientKeys
@@ -2700,7 +2746,7 @@ components:
 
     ModelPriceView:
       type: object
-      required: [id, modelPattern, vendor, inputPerMillion, outputPerMillion, cacheReadRatio, cacheWriteRatio, updatedAt]
+      required: [id, modelPattern, vendor, inputPerMillion, outputPerMillion, cacheReadRatio, cacheWriteRatio, source, updatedAt]
       properties:
         id:
           type: string
@@ -2720,9 +2766,65 @@ components:
         cacheWriteRatio:
           type: number
           format: double
+        source:
+          type: string
+          enum: [manual, catalog, seed]
         updatedAt:
           type: string
           format: date-time
+
+    ModelPriceSyncSettingsView:
+      type: object
+      required: [catalogUrl, autoSyncEnabled, intervalMinutes]
+      properties:
+        catalogUrl:
+          type: string
+        autoSyncEnabled:
+          type: boolean
+        intervalMinutes:
+          type: integer
+          minimum: 15
+          maximum: 10080
+        catalogVersion:
+          type: string
+        catalogRefreshedAt:
+          type: string
+        syncedCount:
+          type: integer
+        lastSyncedAt:
+          type: string
+          format: date-time
+        lastSyncStatus:
+          type: string
+          enum: ["", ok, error]
+        lastSyncMessage:
+          type: string
+
+    ModelPriceSyncSettingsUpdateRequest:
+      type: object
+      required: [catalogUrl, autoSyncEnabled, intervalMinutes]
+      properties:
+        catalogUrl:
+          type: string
+        autoSyncEnabled:
+          type: boolean
+        intervalMinutes:
+          type: integer
+          minimum: 15
+          maximum: 10080
+
+    ModelPriceSyncResultResponse:
+      type: object
+      required: [upsertedCount, removedCount, skippedManualCount, settings]
+      properties:
+        upsertedCount:
+          type: integer
+        removedCount:
+          type: integer
+        skippedManualCount:
+          type: integer
+        settings:
+          $ref: "#/components/schemas/ModelPriceSyncSettingsView"
 
     ClientKeyListResponse:
       type: object

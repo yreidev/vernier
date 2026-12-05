@@ -288,6 +288,26 @@ func (a *adminStoreAdapter) DeleteModelPrice(ctx context.Context, id string) err
 	return mapStoreErr(a.s.DeleteModelPrice(ctx, id))
 }
 
+func (a *adminStoreAdapter) GetModelPriceSyncSettings(ctx context.Context) (*domain.ModelPriceSyncSettings, error) {
+	out, err := a.s.GetModelPriceSyncSettings(ctx)
+	return out, mapStoreErr(err)
+}
+
+func (a *adminStoreAdapter) SaveModelPriceSyncSettings(ctx context.Context, in *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error) {
+	out, err := a.s.SaveModelPriceSyncSettings(ctx, in)
+	return out, mapStoreErr(err)
+}
+
+func (a *adminStoreAdapter) UpdateModelPriceSyncState(ctx context.Context, state *domain.ModelPriceSyncSettings) (*domain.ModelPriceSyncSettings, error) {
+	out, err := a.s.UpdateModelPriceSyncState(ctx, state)
+	return out, mapStoreErr(err)
+}
+
+func (a *adminStoreAdapter) SyncCatalogModelPrices(ctx context.Context, items []domain.ModelPrice) (int, int, int, error) {
+	upserted, removed, skippedManual, err := a.s.SyncCatalogModelPrices(ctx, items)
+	return upserted, removed, skippedManual, mapStoreErr(err)
+}
+
 func (a *adminStoreAdapter) ListClientKeys(ctx context.Context) ([]domain.ClientKey, error) {
 	items, err := a.s.ListClientKeys(ctx)
 	return items, mapStoreErr(err)

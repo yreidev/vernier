@@ -149,6 +149,7 @@ type modelPriceRow struct {
 	OutputPerMillion float64   `bun:"output_per_million,notnull"`
 	CacheReadRatio   float64   `bun:"cache_read_ratio,notnull"`
 	CacheWriteRatio  float64   `bun:"cache_write_ratio,notnull"`
+	Source           string    `bun:"source,notnull,default:'manual'"`
 	UpdatedAt        time.Time `bun:"updated_at,notnull"`
 }
 
@@ -699,6 +700,10 @@ func normalizeGroupIDs(groupIDs []string) []string {
 }
 
 func (r modelPriceRow) toDomain() domain.ModelPrice {
+	src := strings.TrimSpace(r.Source)
+	if src == "" {
+		src = domain.ModelPriceSourceManual
+	}
 	return domain.ModelPrice{
 		ID:               r.ID,
 		ModelPattern:     r.ModelPattern,
@@ -707,6 +712,7 @@ func (r modelPriceRow) toDomain() domain.ModelPrice {
 		OutputPerMillion: r.OutputPerMillion,
 		CacheReadRatio:   r.CacheReadRatio,
 		CacheWriteRatio:  r.CacheWriteRatio,
+		Source:           src,
 		UpdatedAt:        r.UpdatedAt.UTC(),
 	}
 }
