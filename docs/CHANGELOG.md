@@ -5,6 +5,19 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.9] - 2026-12-05
+
+接入 CCHP 远程价格目录（`cchp.pricing-table/v1` 及站点公开 `/api/public/catalog/models`）流式同步与手动覆盖保护，修复运行概览零请求窗口误报 `错误 100.0%` 的显示问题，并将 GitHub Actions 工作流全面升级至 Node 24 运行时。
+
+### 成本单价目录与路由匹配增强
+- **CCHP 远程价格表自动与手动同步**：`model_prices` 新增 `source`（`manual` / `catalog` / `seed`）与后台定时同步配置（默认拉取 `https://cch-plus.com/pricing/v1/models.json`，启动后自动首轮拉取并按间隔定期刷新）；采用 `json.Decoder` 流式逐条解析大容量目录 JSON，精确折算 `input_per_million`、`output_per_million`、`cache_read_ratio` 与 `cache_write_ratio`，同时保留用户手动覆盖规则不被远程同步冲回。
+- **日期快照后缀自动归一匹配**：路由快照 `matchPriceNormalized` 在精确模型名未命中时，优先自动剥离 `-YYYYMMDD` / `-YYYY-MM-DD` 日期后缀匹配基础模型单价，再回退通配符规则。
+- **单价管理抽屉升级**：`ModelPricesDrawer` 新增远程价格表 URL、自动同步开关、间隔设置、立即同步按钮、目录版本状态展示，以及按关键字搜索、按规则来源筛选和渐进分页加载。
+
+### 控制台与构建流水线修复
+- **运行概览空窗口中性占位**：修复 `OverviewPage` 在选定时间窗口内 `totalRequests === 0` 时将请求成功率渲染为红色 `0%` / `错误 100.0%` 的误报问题，无流量时统一显示中性占位 `—` 与 `暂无请求`。
+- **GitHub Actions 升级至 Node 24**：将 `ci-release.yml` 与 `docker-ghcr.yml` 中全部官方 Action 升级至原生 `node24` 主版本，消除 Node.js 20 弃用警告。
+
 ## [0.1.0-beta.8] - 2026-12-05
 
 统一跨协议 Prompt Cache 命中率计算口径，并在控制台请求日志列表与详情抽屉中新增单条请求的缓存命中率百分比展示。
