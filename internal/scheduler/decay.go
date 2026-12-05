@@ -97,21 +97,9 @@ func MomentsOf(obs domain.Observation) Moments {
 		}
 	}
 
-	if obs.InputTokens > 0 || obs.CacheReadTokens > 0 {
-		denom := float64(obs.InputTokens)
-		if obs.CacheReadTokens > obs.InputTokens {
-			denom = float64(obs.InputTokens + obs.CacheReadTokens)
-		}
-		if denom > 0 {
-			ratio := float64(obs.CacheReadTokens) / denom
-			if ratio < 0 {
-				ratio = 0
-			} else if ratio > 1 {
-				ratio = 1
-			}
-			m.CacheN = 1
-			m.CacheSum = ratio
-		}
+	if ratio, ok := domain.PromptCacheHitRatio(obs.UpstreamProtocol, obs.InputTokens, obs.CacheReadTokens, obs.CacheWriteTokens); ok {
+		m.CacheN = 1
+		m.CacheSum = ratio
 	}
 
 	return m

@@ -183,12 +183,15 @@ func (e *Engine) reconcileUpstreamTokens(keyID string, reserved bool, reservedTo
 	}
 }
 
-func candidateCostUSD(cand domain.Candidate, u protocol.UsageInfo) float64 {
-	var upstreamProto domain.Protocol
+func candidateProtocol(cand domain.Candidate) domain.Protocol {
 	if cand.Upstream != nil {
-		upstreamProto = cand.Upstream.Protocol
+		return cand.Upstream.Protocol
 	}
-	return domain.EstimateCostUSD(upstreamProto, cand.Price, cand.CostMultiplier, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens)
+	return ""
+}
+
+func candidateCostUSD(cand domain.Candidate, u protocol.UsageInfo) float64 {
+	return domain.EstimateCostUSD(candidateProtocol(cand), cand.Price, cand.CostMultiplier, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens)
 }
 
 func backfillFailedRouteTarget(res *domain.ExecResult) {

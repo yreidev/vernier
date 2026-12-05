@@ -56,3 +56,31 @@ func EstimateCostUSD(
 
 	return (inputCost + cacheReadCost + cacheWriteCost + outputCost) * mult
 }
+
+// PromptCacheHitRatio computes the per-request prompt cache hit ratio in [0, 1] and reports
+// whether the observation carried positive total prompt tokens.
+// Mirrors EstimateCostUSD: OpenAI and Gemini include cached tokens inside inputTokens,
+// whereas Anthropic reports uncached inputTokens separately from cache reads/writes.
+func PromptCacheHitRatio(
+	upstreamProto Protocol,
+	inputTokens, cacheReadTokens, cacheWriteTokens int64,
+) (float64, bool) {
+	inTok := max(int64(0), inputTokens)
+	cacheRead := max(int64(0), cacheReadTokens)
+	cacheWrite := max(int64(0), cacheWriteTokens)
+
+	totalInput := inTok
+	if upstreamProto == ProtocolAnthropic || cacheRead > inTok {
+		totalInput = inTok + cacheRead + cacheWrite
+	}
+	if totalInput <= 0 {
+		return 0, false
+	}
+	ratio := float64(cacheRead) / float64(totalInput)
+	if ratio < 0 {
+		ratio = 0
+	} else if ratio > 1 {
+		ratio = 1
+	}
+	return ratio, true
+}

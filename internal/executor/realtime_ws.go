@@ -609,16 +609,18 @@ func (e *Engine) ProxyRealtimeWS(ctx context.Context, w http.ResponseWriter, r *
 		}
 		if e.scheduler != nil {
 			e.scheduler.Record(domain.Observation{
-				UpstreamKeyID:   winCand.Key.ID,
-				Model:           winCand.UpstreamModel,
-				Operation:       req.Operation,
-				Success:         true,
-				TTFTSeconds:     winDialTTFT.Seconds(),
-				GenSeconds:      totalDur.Seconds() - winDialTTFT.Seconds(),
-				InputTokens:     finalUsage.InputTokens,
-				OutputTokens:    finalUsage.OutputTokens,
-				CacheReadTokens: finalUsage.CacheReadTokens,
-				At:              endTime,
+				UpstreamKeyID:    winCand.Key.ID,
+				UpstreamProtocol: candidateProtocol(winCand),
+				Model:            winCand.UpstreamModel,
+				Operation:        req.Operation,
+				Success:          true,
+				TTFTSeconds:      winDialTTFT.Seconds(),
+				GenSeconds:       totalDur.Seconds() - winDialTTFT.Seconds(),
+				InputTokens:      finalUsage.InputTokens,
+				OutputTokens:     finalUsage.OutputTokens,
+				CacheReadTokens:  finalUsage.CacheReadTokens,
+				CacheWriteTokens: finalUsage.CacheWriteTokens,
+				At:               endTime,
 			})
 		}
 	}

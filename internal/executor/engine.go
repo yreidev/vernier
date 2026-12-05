@@ -1324,6 +1324,7 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req domain.
 		if e.scheduler != nil {
 			e.scheduler.Record(domain.Observation{
 				UpstreamKeyID:    winner.cand.Key.ID,
+				UpstreamProtocol: candidateProtocol(winner.cand),
 				Model:            winner.cand.UpstreamModel,
 				Operation:        req.Operation,
 				Success:          true,

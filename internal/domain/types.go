@@ -603,6 +603,7 @@ type SystemEvent struct {
 
 type Observation struct {
 	UpstreamKeyID    string
+	UpstreamProtocol Protocol
 	Model            string
 	Operation        string
 	Success          bool

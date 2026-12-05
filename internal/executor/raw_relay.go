@@ -489,15 +489,18 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req doma
 				}
 				if e.scheduler != nil {
 					e.scheduler.Record(domain.Observation{
-						UpstreamKeyID: cand.Key.ID,
-						Model:         cand.UpstreamModel,
-						Operation:     req.Operation,
-						Success:       true,
-						TTFTSeconds:   ttft.Seconds(),
-						GenSeconds:    totalDur.Seconds() - ttft.Seconds(),
-						InputTokens:   usage.InputTokens,
-						OutputTokens:  usage.OutputTokens,
-						At:            endTime,
+						UpstreamKeyID:    cand.Key.ID,
+						UpstreamProtocol: candidateProtocol(cand),
+						Model:            cand.UpstreamModel,
+						Operation:        req.Operation,
+						Success:          true,
+						TTFTSeconds:      ttft.Seconds(),
+						GenSeconds:       totalDur.Seconds() - ttft.Seconds(),
+						InputTokens:      usage.InputTokens,
+						OutputTokens:     usage.OutputTokens,
+						CacheReadTokens:  usage.CacheReadTokens,
+						CacheWriteTokens: usage.CacheWriteTokens,
+						At:               endTime,
 					})
 				}
 			}

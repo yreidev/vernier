@@ -1020,3 +1020,49 @@ func TestPhaseD_RateWindowPreSaturationAndExhaustionLastResort(t *testing.T) {
 		t.Fatalf("LastResort trace mismatch: %+v", trLR)
 	}
 }
+
+func TestMomentsOf_ProtocolAwareCacheHitRatio(t *testing.T) {
+	// Anthropic: uncached input=600, cache_read=400 -> 400/(600+400) = 0.40 (not 400/600 = 0.667).
+	mAnth := MomentsOf(domain.Observation{
+		UpstreamKeyID:    "k-anth",
+		UpstreamProtocol: domain.ProtocolAnthropic,
+		Model:            "claude-sonnet-4",
+		Operation:        "messages",
+		Success:          true,
+		InputTokens:      600,
+		CacheReadTokens:  400,
+		OutputTokens:     50,
+	})
+	if mAnth.CacheN != 1 || math.Abs(mAnth.CacheSum-0.4) > 1e-9 {
+		t.Fatalf("Anthropic MomentsOf cache = (N=%v, Sum=%v), want (1, 0.4)", mAnth.CacheN, mAnth.CacheSum)
+	}
+
+	// Anthropic cold cache creation (input=0, read=0, write=1500) must still record a 0.0 cache hit observation.
+	mColdWrite := MomentsOf(domain.Observation{
+		UpstreamKeyID:    "k-anth",
+		UpstreamProtocol: domain.ProtocolAnthropic,
+		Model:            "claude-sonnet-4",
+		Operation:        "messages",
+		Success:          true,
+		CacheWriteTokens: 1500,
+		OutputTokens:     50,
+	})
+	if mColdWrite.CacheN != 1 || mColdWrite.CacheSum != 0 {
+		t.Fatalf("Anthropic cold cache-write MomentsOf = (N=%v, Sum=%v), want (1, 0)", mColdWrite.CacheN, mColdWrite.CacheSum)
+	}
+
+	// OpenAI Responses: input=1000 already includes cache_read=400 -> 0.40.
+	mOAI := MomentsOf(domain.Observation{
+		UpstreamKeyID:    "k-oai",
+		UpstreamProtocol: domain.ProtocolOpenAIResponses,
+		Model:            "gpt-6.1-sol",
+		Operation:        "responses",
+		Success:          true,
+		InputTokens:      1000,
+		CacheReadTokens:  400,
+		OutputTokens:     50,
+	})
+	if mOAI.CacheN != 1 || math.Abs(mOAI.CacheSum-0.4) > 1e-9 {
+		t.Fatalf("OpenAI MomentsOf cache = (N=%v, Sum=%v), want (1, 0.4)", mOAI.CacheN, mOAI.CacheSum)
+	}
+}
