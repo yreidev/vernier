@@ -25,12 +25,14 @@ import {
   type RequestLogSummary,
 } from "../api/client";
 import {
+  computeLogCacheHitRate,
   ERROR_CLASS_META,
   formatCompactNumber,
   formatDateTime,
   formatErrorClassLabel,
   formatMs,
   formatOperationLabel,
+  formatRatioPct,
   formatRejectStageLabel,
   formatUsd,
   OPERATION_META,
@@ -391,6 +393,7 @@ export function LogsPage() {
         header: "Token / 成本",
         cell: (info) => {
           const row = info.row.original;
+          const cacheRate = computeLogCacheHitRate(row);
           return (
             <div className="flex flex-col text-xs tabular-nums">
               <span className="font-mono text-foreground">
@@ -404,6 +407,11 @@ export function LogsPage() {
               </span>
               <span className="font-mono text-muted">
                 {formatUsd(row.estimatedCostUsd)}
+                {cacheRate !== null && (
+                  <span className={cacheRate > 0 ? "text-success" : undefined}>
+                    {" · "}缓存 {cacheRate > 0 ? formatRatioPct(cacheRate, 1) : "0%"}
+                  </span>
+                )}
               </span>
             </div>
           );

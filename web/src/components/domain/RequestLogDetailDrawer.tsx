@@ -17,12 +17,14 @@ import {
 } from "../../api/client";
 import {
   CAPABILITY_META,
+  computeLogCacheHitRate,
   formatBytes,
   formatCompactNumber,
   formatDateTime,
   formatErrorClassLabel,
   formatMs,
   formatOperationLabel,
+  formatRatioPct,
   formatRejectStageLabel,
   formatUsd,
 } from "../../lib/format";
@@ -292,8 +294,13 @@ export function RequestLogDetailDrawer({
                         {formatCompactNumber(detail.summary.outputTokens)}
                       </div>
                       <div className="font-mono text-[11px] text-success">
-                        缓存读 {formatCompactNumber(detail.summary.cacheReadTokens)} · 写{" "}
-                        {formatCompactNumber(detail.summary.cacheWriteTokens)}
+                        缓存读 {formatCompactNumber(detail.summary.cacheReadTokens)}
+                        {(() => {
+                          const rate = computeLogCacheHitRate(detail.summary);
+                          if (rate === null) return "";
+                          return ` (${rate > 0 ? formatRatioPct(rate, 1) : "0%"})`;
+                        })()}{" "}
+                        · 写 {formatCompactNumber(detail.summary.cacheWriteTokens)}
                       </div>
                     </div>
 

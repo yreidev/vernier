@@ -1,11 +1,15 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LogsPage } from "../pages/LogsPage";
 import { apiClient } from "../api/client";
 
 describe("LogsPage status filter tabs and drawer stability", () => {
   const getSpy = vi.spyOn(apiClient, "GET");
+
+  afterEach(() => {
+    cleanup();
+  });
 
   beforeEach(() => {
     const okResp = new Response(null, { status: 200 });
@@ -185,6 +189,210 @@ describe("LogsPage status filter tabs and drawer stability", () => {
     fireEvent.click(screen.getByRole("tab", { name: "失败" }));
     await waitFor(() => {
       expect(screen.getByText("gpt-forensics-fail")).toBeTruthy();
+    });
+  });
+
+  it("renders protocol-aware per-request cache hit rate in table and detail drawer", async () => {
+    const okResp = new Response(null, { status: 200 });
+    getSpy.mockImplementation((async (path: string) => {
+      if (path === "/groups") {
+        return { data: { items: [{ id: "grp_default", name: "Default", slug: "default" }] }, error: undefined, response: okResp };
+      }
+      if (path === "/upstreams") {
+        return {
+          data: {
+            items: [{ id: "up_mock", name: "Mock OpenAI", keys: [{ id: "uk_1", name: "Primary Key" }] }],
+          },
+          error: undefined,
+          response: okResp,
+        };
+      }
+      if (path === "/logs") {
+        return {
+          data: {
+            items: [
+              {
+                id: "req_oai_warm",
+                createdAt: "2026-12-05T06:55:17Z",
+                clientKeyId: "ck_1",
+                groupId: "grp_default",
+                routingStrategy: "auto_cost",
+                inboundProtocol: "openai_responses",
+                upstreamProtocol: "openai_responses",
+                isPassthrough: true,
+                requestedModel: "gpt-6.1-sol",
+                upstreamModel: "gpt-6.1-sol",
+                upstreamId: "up_mock",
+                upstreamKeyId: "uk_1",
+                statusCode: 200,
+                errorClass: "",
+                errorMessage: "",
+                attempts: 1,
+                hedged: false,
+                hedgeWon: false,
+                cacheAffinityHit: true,
+                ttftMs: 1827,
+                totalMs: 8896,
+                inputTokens: 75622,
+                outputTokens: 189,
+                cacheReadTokens: 66944,
+                cacheWriteTokens: 0,
+                estimatedCostUsd: 0.01888,
+              },
+              {
+                id: "req_anth_warm",
+                createdAt: "2026-12-05T06:50:00Z",
+                clientKeyId: "ck_1",
+                groupId: "grp_default",
+                routingStrategy: "auto_cost",
+                inboundProtocol: "anthropic",
+                upstreamProtocol: "anthropic",
+                isPassthrough: true,
+                requestedModel: "claude-sonnet-4-5",
+                upstreamModel: "claude-sonnet-4-5",
+                upstreamId: "up_mock",
+                upstreamKeyId: "uk_1",
+                statusCode: 200,
+                errorClass: "",
+                errorMessage: "",
+                attempts: 1,
+                hedged: false,
+                hedgeWon: false,
+                cacheAffinityHit: true,
+                ttftMs: 900,
+                totalMs: 3200,
+                inputTokens: 100,
+                outputTokens: 50,
+                cacheReadTokens: 800,
+                cacheWriteTokens: 100,
+                estimatedCostUsd: 0.005,
+              },
+              {
+                id: "req_cold",
+                createdAt: "2026-12-05T09:16:43Z",
+                clientKeyId: "ck_1",
+                groupId: "grp_default",
+                routingStrategy: "auto_cost",
+                inboundProtocol: "openai_responses",
+                upstreamProtocol: "openai_responses",
+                isPassthrough: true,
+                requestedModel: "gpt-cold-model",
+                upstreamModel: "gpt-cold-model",
+                upstreamId: "up_mock",
+                upstreamKeyId: "uk_1",
+                statusCode: 200,
+                errorClass: "",
+                errorMessage: "",
+                attempts: 1,
+                hedged: false,
+                hedgeWon: false,
+                cacheAffinityHit: false,
+                ttftMs: 2034,
+                totalMs: 5100,
+                inputTokens: 16094,
+                outputTokens: 184,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                estimatedCostUsd: 0.004,
+              },
+              {
+                id: "req_zero_err",
+                createdAt: "2026-12-05T09:10:00Z",
+                clientKeyId: "ck_1",
+                groupId: "grp_default",
+                routingStrategy: "auto_cost",
+                inboundProtocol: "openai_responses",
+                upstreamProtocol: "openai_responses",
+                isPassthrough: true,
+                requestedModel: "gpt-err-zero",
+                upstreamModel: "gpt-err-zero",
+                upstreamId: "up_mock",
+                upstreamKeyId: "uk_1",
+                statusCode: 502,
+                errorClass: "server_or_transport",
+                errorMessage: "upstream failed",
+                attempts: 1,
+                hedged: false,
+                hedgeWon: false,
+                cacheAffinityHit: false,
+                ttftMs: 0,
+                totalMs: 300,
+                inputTokens: 0,
+                outputTokens: 0,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                estimatedCostUsd: 0,
+              },
+            ],
+            total: 4,
+            page: 1,
+            pageSize: 20,
+          },
+          error: undefined,
+          response: okResp,
+        };
+      }
+      if (path === "/logs/{logId}") {
+        return {
+          data: {
+            summary: {
+              id: "req_oai_warm",
+              createdAt: "2026-12-05T06:55:17Z",
+              clientKeyId: "ck_1",
+              groupId: "grp_default",
+              routingStrategy: "auto_cost",
+              inboundProtocol: "openai_responses",
+              upstreamProtocol: "openai_responses",
+              isPassthrough: true,
+              requestedModel: "gpt-6.1-sol",
+              upstreamModel: "gpt-6.1-sol",
+              upstreamId: "up_mock",
+              upstreamKeyId: "uk_1",
+              statusCode: 200,
+              errorClass: "",
+              errorMessage: "",
+              attempts: 1,
+              hedged: false,
+              hedgeWon: false,
+              cacheAffinityHit: true,
+              ttftMs: 1827,
+              totalMs: 8896,
+              inputTokens: 75622,
+              outputTokens: 189,
+              cacheReadTokens: 66944,
+              cacheWriteTokens: 0,
+              estimatedCostUsd: 0.01888,
+            },
+            attemptTrail: [],
+            scoreTrace: [],
+          },
+          error: undefined,
+          response: okResp,
+        };
+      }
+      return { data: {}, error: undefined, response: okResp };
+    }) as never);
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <LogsPage />
+      </QueryClientProvider>,
+    );
+
+    const table = await waitFor(() => within(screen.getByLabelText("请求日志列表")));
+    await waitFor(() => {
+      expect(table.getByText(/缓存 88\.5%/)).toBeTruthy();
+      expect(table.getByText(/缓存 80\.0%/)).toBeTruthy();
+      expect(table.getAllByText(/缓存 0%/)).toHaveLength(1);
+    });
+
+    fireEvent.click(table.getByText("gpt-6.1-sol"));
+    await waitFor(() => {
+      expect(screen.getByText(/缓存读 66\.9K \(88\.5%\)/)).toBeTruthy();
     });
   });
 });

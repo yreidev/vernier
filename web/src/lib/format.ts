@@ -305,6 +305,33 @@ export function formatRatioPct(ratio: number, digits = 1): string {
   return `${(ratio * 100).toFixed(digits)}%`;
 }
 
+/**
+ * Computes per-request prompt cache hit ratio in [0, 1], or null when the request
+ * recorded zero prompt tokens (e.g. rejected/failed before completion).
+ * Mirrors internal/domain/pricing.go: OpenAI and Gemini include cached tokens inside
+ * inputTokens, whereas Anthropic reports uncached inputTokens separately from cache reads/writes.
+ */
+export function computeLogCacheHitRate(log: {
+  inboundProtocol?: string;
+  upstreamProtocol?: string;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens?: number;
+}): number | null {
+  const inTok = Math.max(0, log.inputTokens || 0);
+  const cacheRead = Math.max(0, log.cacheReadTokens || 0);
+  const cacheWrite = Math.max(0, log.cacheWriteTokens || 0);
+  const proto = log.upstreamProtocol || log.inboundProtocol || "";
+
+  const totalInput =
+    proto === "anthropic" || cacheRead > inTok
+      ? inTok + cacheRead + cacheWrite
+      : inTok;
+
+  if (totalInput <= 0) return null;
+  return Math.min(1, cacheRead / totalInput);
+}
+
 export function formatMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "0 ms";
   if (ms >= 10000) return `${(ms / 1000).toFixed(1)} s`;
