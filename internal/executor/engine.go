@@ -1293,7 +1293,10 @@ func (e *Engine) Execute(ctx context.Context, w http.ResponseWriter, req domain.
 	}
 
 	// Distinguish post-commit client cancellation (499) vs mid-stream upstream abort (stream_aborted).
-	clientCanceled := errors.Is(relayErr, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled))
+	// Only classify as client_canceled when relayErr != nil; once the response/stream has been
+	// completely delivered without error (relayErr == nil), a subsequent downstream connection close
+	// cancelling r.Context() during cleanup is normal HTTP lifecycle, not a 499 cancellation.
+	clientCanceled := relayErr != nil && (errors.Is(relayErr, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)))
 	if clientCanceled {
 		res.StatusCode = 499
 		res.ErrorClass = domain.ErrClassClientCanceled

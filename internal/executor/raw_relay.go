@@ -478,8 +478,9 @@ func (e *Engine) ExecuteRaw(ctx context.Context, w http.ResponseWriter, req doma
 
 			e.reconcileUpstreamTokens(cand.Key.ID, rateReserved, reservedTokens, usage.InputTokens, usage.OutputTokens)
 
-			if writeErr == nil || errors.Is(writeErr, context.Canceled) {
-				if errors.Is(writeErr, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)) {
+			clientCanceled := writeErr != nil && (errors.Is(writeErr, context.Canceled) || (ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)))
+			if writeErr == nil || clientCanceled {
+				if clientCanceled {
 					res.StatusCode = 499
 					res.ErrorClass = domain.ErrClassClientCanceled
 					res.ErrorMessage = "client canceled response"

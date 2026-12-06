@@ -2313,3 +2313,120 @@ func TestContentGate_OpenAIResponsesLongReasoningEnvelopeAndKeepalives(t *testin
 		}
 	})
 }
+
+type cancelOnDoneWriter struct {
+	*trackingRecorder
+	cancelOnSubstring string
+	cancel            context.CancelFunc
+}
+
+func (w *cancelOnDoneWriter) Write(p []byte) (int, error) {
+	n, err := w.trackingRecorder.Write(p)
+	if w.cancel != nil && w.cancelOnSubstring != "" && strings.Contains(string(p), w.cancelOnSubstring) {
+		w.cancel()
+	}
+	return n, err
+}
+
+func TestEngine_ClientDisconnectAfterTerminalEventIs200Not499(t *testing.T) {
+	t.Run("disconnect_immediately_upon_done_while_upstream_eof_lags_records_200", func(t *testing.T) {
+		upstreamRelease := make(chan struct{})
+		defer close(upstreamRelease)
+
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_test_1\",\"created_at\":1700000000,\"model\":\"gpt-6.2-sol\"}}\n\n")
+			_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello world\"}\n\n")
+			_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":86686,\"output_tokens\":230,\"input_tokens_details\":{\"cached_tokens\":80256}}}}\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+			// Simulate remote upstream lagging on HTTP chunked EOF until downstream closes.
+			select {
+			case <-r.Context().Done():
+			case <-upstreamRelease:
+			}
+		}))
+		defer up.Close()
+
+		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight()})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		rec := &cancelOnDoneWriter{
+			trackingRecorder:  newTrackingRecorder(),
+			cancelOnSubstring: "data: [DONE]",
+			cancel:            cancel,
+		}
+
+		cand := makeCandidate("up_aishenji", "k1", up.URL, domain.ProtocolOpenAIResponses, "gpt-6.2-sol")
+		cand.IsPassthrough = false
+
+		res := eng.Execute(ctx, rec, domain.ExecRequest{
+			Group:           &domain.RouteGroup{ID: "grp_stable", FirstContentTimeoutMs: 5000},
+			InboundProtocol: domain.ProtocolOpenAIChat,
+			RequestedModel:  "gpt-6.2-sol",
+			Operation:       "chat",
+			Stream:          true,
+			RawBody:         []byte(`{"model":"gpt-6.2-sol","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+			Candidates:      []domain.Candidate{cand},
+		})
+
+		if res.StatusCode != http.StatusOK || res.ErrorClass != "" {
+			t.Fatalf("expected 200 OK without error_class, got status=%d class=%q msg=%q err=%v", res.StatusCode, res.ErrorClass, res.ErrorMessage, res.Err)
+		}
+		if res.InputTokens != 86686 || res.OutputTokens != 230 || res.CacheReadTokens != 80256 {
+			t.Fatalf("unexpected usage: in=%d out=%d cr=%d", res.InputTokens, res.OutputTokens, res.CacheReadTokens)
+		}
+		if gotDone := strings.Count(rec.Body.String(), "data: [DONE]"); gotDone != 1 {
+			t.Fatalf("expected exactly 1 data: [DONE] marker, got %d in body:\n%s", gotDone, rec.Body.String())
+		}
+	})
+
+	t.Run("disconnect_mid_stream_before_terminal_event_still_records_499", func(t *testing.T) {
+		upstreamRelease := make(chan struct{})
+		defer close(upstreamRelease)
+
+		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Partial\"}\n\n")
+			if fl != nil {
+				fl.Flush()
+			}
+			select {
+			case <-r.Context().Done():
+			case <-upstreamRelease:
+			}
+		}))
+		defer up.Close()
+
+		eng := NewEngine(EngineDeps{Health: health.NewTracker(), Inflight: newMockInflight()})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		rec := &cancelOnDoneWriter{
+			trackingRecorder:  newTrackingRecorder(),
+			cancelOnSubstring: "Partial",
+			cancel:            cancel,
+		}
+
+		cand := makeCandidate("up_aishenji", "k1", up.URL, domain.ProtocolOpenAIResponses, "gpt-6.2-sol")
+		cand.IsPassthrough = false
+
+		res := eng.Execute(ctx, rec, domain.ExecRequest{
+			Group:           &domain.RouteGroup{ID: "grp_stable", FirstContentTimeoutMs: 5000},
+			InboundProtocol: domain.ProtocolOpenAIChat,
+			RequestedModel:  "gpt-6.2-sol",
+			Operation:       "chat",
+			Stream:          true,
+			RawBody:         []byte(`{"model":"gpt-6.2-sol","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+			Candidates:      []domain.Candidate{cand},
+		})
+
+		if res.StatusCode != 499 || res.ErrorClass != domain.ErrClassClientCanceled {
+			t.Fatalf("expected 499 client_canceled on mid-stream disconnect, got status=%d class=%q", res.StatusCode, res.ErrorClass)
+		}
+	})
+}

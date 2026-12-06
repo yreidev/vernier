@@ -321,10 +321,13 @@ func (s *GatedStream) CommitAndRelay(
 	isPassthrough := s.UpstreamProtocol == inboundProto
 	var transParam any
 	sawDone := false
+	wroteChatDone := false
+	terminalDelivered := false
 
 	writeEvent := func(ev sse.Event) error {
 		dataBytes := []byte(ev.Data)
 		usage.Merge(protocol.ExtractUsage(s.UpstreamProtocol, dataBytes))
+		isTerm := isTerminalStreamEvent(s.UpstreamProtocol, ev)
 		if strings.TrimSpace(ev.Data) == "[DONE]" {
 			sawDone = true
 		}
@@ -339,6 +342,9 @@ func (s *GatedStream) CommitAndRelay(
 			}
 			if flusher != nil {
 				flusher.Flush()
+			}
+			if isTerm {
+				terminalDelivered = true
 			}
 			return nil
 		}
@@ -360,8 +366,31 @@ func (s *GatedStream) CommitAndRelay(
 				return err
 			}
 		}
+		if isTerm && inboundProto == domain.ProtocolOpenAIChat && !wroteChatDone {
+			if !sawDone {
+				sawDone = true
+				doneChunks, dErr := bridge.TranslateStreamChunk(ctx, s.UpstreamProtocol, inboundProto, model, originalReq, translatedReq, []byte("[DONE]"), &transParam)
+				if dErr == nil {
+					for _, ch := range doneChunks {
+						usage.Merge(protocol.ExtractUsage(inboundProto, ch))
+						if wire := protocol.FormatSSEChunk(ch); len(wire) > 0 {
+							if _, err := w.Write(wire); err != nil {
+								return err
+							}
+						}
+					}
+				}
+			}
+			if _, err := w.Write([]byte("data: [DONE]\n\n")); err != nil {
+				return err
+			}
+			wroteChatDone = true
+		}
 		if flusher != nil {
 			flusher.Flush()
+		}
+		if isTerm {
+			terminalDelivered = true
 		}
 		return nil
 	}
@@ -394,6 +423,9 @@ func (s *GatedStream) CommitAndRelay(
 	for {
 		select {
 		case <-ctx.Done():
+			if terminalDelivered {
+				return usage, nil
+			}
 			return usage, ctx.Err()
 
 		case <-keepaliveTimer.C:
@@ -416,13 +448,18 @@ func (s *GatedStream) CommitAndRelay(
 							for _, ch := range doneChunks {
 								usage.Merge(protocol.ExtractUsage(inboundProto, ch))
 								if wire := protocol.FormatSSEChunk(ch); len(wire) > 0 {
-									_, _ = w.Write(wire)
+									if _, wErr := w.Write(wire); wErr != nil && !terminalDelivered {
+										return usage, wErr
+									}
 								}
 							}
 						}
 					}
-					if inboundProto == domain.ProtocolOpenAIChat {
-						_, _ = w.Write([]byte("data: [DONE]\n\n"))
+					if inboundProto == domain.ProtocolOpenAIChat && !wroteChatDone {
+						if _, wErr := w.Write([]byte("data: [DONE]\n\n")); wErr != nil && !terminalDelivered {
+							return usage, wErr
+						}
+						wroteChatDone = true
 					}
 					if flusher != nil {
 						flusher.Flush()
@@ -431,10 +468,16 @@ func (s *GatedStream) CommitAndRelay(
 				return usage, nil
 			}
 			if item.err != nil {
+				if terminalDelivered && (errors.Is(item.err, context.Canceled) || ctx.Err() != nil) {
+					return usage, nil
+				}
 				return usage, item.err
 			}
 			resetKeepalive()
 			if err := writeEvent(item.ev); err != nil {
+				if terminalDelivered && (errors.Is(err, context.Canceled) || ctx.Err() != nil) {
+					return usage, nil
+				}
 				return usage, err
 			}
 		}
@@ -585,6 +628,30 @@ func NativeKeepaliveFrame(proto domain.Protocol) []byte {
 		return []byte("event: ping\ndata: {\"type\":\"ping\"}\n\n")
 	}
 	return []byte(": ping\n\n")
+}
+
+// isTerminalStreamEvent reports whether ev marks the clean protocol-level completion
+// of an upstream SSE stream ([DONE], response.completed/incomplete, or message_stop).
+func isTerminalStreamEvent(proto domain.Protocol, ev sse.Event) bool {
+	data := strings.TrimSpace(ev.Data)
+	if data == "[DONE]" {
+		return true
+	}
+	if data == "" {
+		return false
+	}
+	evType := strings.TrimSpace(ev.Type)
+	if evType == "" && gjson.Valid(data) {
+		evType = gjson.Get(data, "type").String()
+	}
+	switch proto {
+	case domain.ProtocolOpenAIResponses:
+		return evType == "response.completed" || evType == "response.incomplete"
+	case domain.ProtocolAnthropic:
+		return evType == "message_stop"
+	default:
+		return false
+	}
 }
 
 // IsValidStreamEvent implements INV-GATE-02 valid content frame detection for all 4 protocols.
