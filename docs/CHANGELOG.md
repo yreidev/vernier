@@ -5,6 +5,14 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.10] - 2026-12-06
+
+修复流式与跨协议流响应正常完结后因下游立即关闭连接被误判为 `499 client_canceled` 的竞态问题，消除跨协议转 `openai_chat` 等待远端上游关闭 TCP EOF 才补发 `[DONE]` 的尾延迟。
+
+### 数据面与流式收尾修复
+- **终态事件即时收尾与防误判 `499`**：在 `GatedStream.CommitAndRelay` 中识别协议终态事件（`[DONE]`、`openai_responses` 的 `response.completed` / `response.incomplete`、`anthropic` 的 `message_stop`）；跨协议目标为 `openai_chat` 时于终态事件写出后立即补发唯一的 `data: [DONE]\n\n` 并 `Flush`，终态无错送达后若下游先于远端上游 EOF 断开连接，按正常完结返回 `nil`。
+- **仅在实际转发报错时归类客户端取消**：修正 `Engine` 与 `raw_relay` 在 `relayErr == nil` / `writeErr == nil` 时仍检查收尾阶段 `ctx.Err()` 的缺陷，避免同机反向代理（如 New API / GGAPI）读到 `[DONE]` 立即断开连接时将已完整送达的 `200` 响应覆盖为 `499 client_canceled`；真正的流中途断连仍正常记录 `499` 且不误罚上游密钥。
+
 ## [0.1.0-beta.9] - 2026-12-05
 
 接入 CCHP 远程价格目录（`cchp.pricing-table/v1` 及站点公开 `/api/public/catalog/models`）流式同步与手动覆盖保护，修复运行概览零请求窗口误报 `错误 100.0%` 的显示问题，并将 GitHub Actions 工作流全面升级至 Node 24 运行时。
