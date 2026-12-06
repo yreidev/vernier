@@ -1,6 +1,6 @@
 # Spec 01：领域模型与双方言存储规范
 
-> 单一事实源（SSoT）：本规范约束 `internal/store` 的 SQLite（默认 WAL）与 PostgreSQL 双方言表结构、凭证加密与生命周期清理不变量，并覆盖迁移 `001..005` 后的全量 Schema。
+> 单一事实源（SSoT）：本规范约束 `internal/store` 的 SQLite（默认 WAL）与 PostgreSQL 双方言表结构、凭证加密与生命周期清理不变量，并覆盖迁移 `001..006` 后的全量 Schema。
 
 ## 1. 存储引擎与通用约束
 
@@ -10,7 +10,7 @@
 - **凭证安全（`INV-STORE-01`）**：
   - `upstream_keys.secret_ciphertext` 与 `upstreams.mgmt_token_ciphertext` 必须使用 AES-256-GCM（密钥来自 `ENCRYPTION_KEY` 或首次启动自动生成并持久化到 `DATA_DIR/.master.key` 权限 `0600`）加密落盘；管理端 API 列表与详情永远只返回 `domain.MaskSecret` 生成的掩码前缀 `secret_hint`（如 `sk-ant-...a9f2`），绝不明文回显。
   - `client_keys.token_hash` 存储原始令牌的 SHA-256 十六进制摘要（`domain.HashTokenSHA256`）；明文令牌仅在创建/重置时返回一次。
-  - `app_settings` 中承载的敏感凭证（如 `serverchan_max` 的 `sendKeyCiphertext`）同样采用 AES-256-GCM 密文落盘。
+  - `app_settings` 中承载的敏感凭证（如 `notify:serverchan_max` 的 `sendKeyCiphertext`）同样采用 AES-256-GCM 密文落盘。
 
 ## 2. 核心数据表 DDL 规范（11 张表）
 
@@ -52,7 +52,7 @@
 | `extra_headers_json` | TEXT | NOT NULL DEFAULT `'{}'` | 附加请求头 KV JSON |
 | `auth_header` | TEXT | NOT NULL DEFAULT `''` | 可选自定义认证头（空则按协议默认：`x-api-key` / `Authorization: Bearer` / `x-goog-api-key`） |
 | `cost_multiplier` | REAL | NOT NULL DEFAULT `1.0` | 渠道级成本系数（如充值折扣 `0.5` 或汇率系数 `0.14`，与各密钥 `group_multiplier` 相乘） |
-| `default_priority` | INTEGER | NOT NULL DEFAULT `100` | 手动模式默认优先级（数字越小越优先，与调度排序一致） |
+| `default_priority` | INTEGER | NOT NULL DEFAULT `100` | 手动模式默认优先级（降序，数值越大越先调度，与调度排序一致） |
 | `default_weight` | INTEGER | NOT NULL DEFAULT `100` | 手动模式默认同级权重 |
 | `supported_models_json` | TEXT | NOT NULL DEFAULT `'[]'` | 同步/手工配置的可用模型列表 |
 | `model_aliases_json` | TEXT | NOT NULL DEFAULT `'{}'` | 模型别名重写 `{"requested_pattern": "upstream_model"}` |
@@ -124,6 +124,7 @@
 | `output_per_million` | REAL | NOT NULL | 输出基准单价（USD / 1M tokens） |
 | `cache_read_ratio` | REAL | NOT NULL DEFAULT `0.1` | 缓存读取相对输入折扣（Anthropic 0.1 / OpenAI 0.5 / Gemini 0.25） |
 | `cache_write_ratio` | REAL | NOT NULL DEFAULT `1.25` | 缓存写入相对输入倍率（Anthropic 1.25 / OpenAI 1.0） |
+| `source` | TEXT | NOT NULL DEFAULT `'manual'` | 规则来源：`manual`（手动覆盖，远程同步时保留） \| `catalog`（CCHP 远程价格目录流式同步写入，随目录增删更新） \| `seed`（内置通配符默认规则，迁移 `006` 对含 `*` 模式回填） |
 | `updated_at` | DATETIME | NOT NULL | 更新时间 |
 
 ### 2.6 `client_keys`（下游接入密钥）
@@ -211,6 +212,6 @@
 ### 2.10 `app_settings`（应用级配置键值存储）
 | 列名 | 类型 | 约束/默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `key` | TEXT | PRIMARY KEY | 配置键（如 `serverchan_max`、`update_preferences`） |
-| `value_json` | TEXT | NOT NULL DEFAULT `'{}'` | 结构化配置 JSON（含敏感字段 AES-256-GCM 密文） |
+| `key` | TEXT | PRIMARY KEY | 配置键：`notify:serverchan_max`（Server酱 Max 告警配置）、`catalog:model_prices_sync`（CCHP 远程价格目录同步配置与状态，见 `domain.ModelPriceSyncSettings`） |
+| `value_json` | TEXT | NOT NULL DEFAULT `'{}'` | 结构化配置 JSON（含敏感字段 AES-256-GCM 密文；`catalog:model_prices_sync` 存储 `catalog_url` 默认 `https://cch-plus.com/pricing/v1/models.json`、`auto_sync_enabled` 默认 `true`、`interval_minutes` 默认 `360` 范围 `15..10080` 及最近同步版本与状态摘要） |
 | `updated_at` | DATETIME | NOT NULL | 更新时间 |

@@ -27,7 +27,7 @@ docker run -d \
   -p 8080:8080 \
   -v "$(pwd)/data:/app/data" \
   -e ADMIN_PASSWORD="change-me-strong-password" \
-  ghcr.io/yreidev/vernier:0.1.0-beta.2
+  ghcr.io/yreidev/vernier:0.1.0-beta.10
 ```
 
 > 首个正式版 `v0.1.0` 发布后，稳定通道将同步提供滚动镜像标签 `ghcr.io/yreidev/vernier:latest`。
@@ -40,7 +40,7 @@ docker run -d \
 ADMIN_PASSWORD="change-me-strong-password" docker compose up -d
 ```
 
-> 默认拉取当前最新可用镜像 `ghcr.io/yreidev/vernier:0.1.0-beta.2`（正式版发布后切换为 `:latest`）；也可通过 `VERNIER_IMAGE` 指定任意版本标签。
+> 默认拉取当前最新可用镜像 `ghcr.io/yreidev/vernier:0.1.0-beta.10`（正式版发布后切换为 `:latest`）；也可通过 `VERNIER_IMAGE` 指定任意版本标签。
 
 ### 3. Linux 原生二进制 + systemd
 
@@ -84,7 +84,7 @@ make check         # 全量校验
 | `LOG_RETENTION_DAYS` | `7` | 请求日志环形保留天数 |
 | `LOG_MAX_ROWS` | `100000` | 请求日志最大保留条数 |
 | `UPDATE_CHECK_ENABLED` | `true` | 是否开启后台版本更新检查 |
-| `UPDATE_CHANNEL` | `stable` | 更新通道：`stable`（仅正式版）或 `prerelease`（含 `alpha`/`beta`/`rc`） |
+| `UPDATE_CHANNEL` | 自动（正式版 `stable` / 预发布版 `prerelease`） | 更新通道：`stable`（仅正式版）或 `prerelease`（含 `alpha`/`beta`/`rc`）；未显式设置时正式版默认 `stable`，预发布版默认跟随 `prerelease` |
 | `UPDATE_REPO` | 构建注入 | 覆盖 GitHub 仓库标识（`owner/repo`） |
 | `UPDATE_MIRROR_PREFIX` | 空 | 可选 GitHub 下载镜像前缀（如 `https://ghfast.top/`） |
 | `VERNIER_SAFE_MODE` | 空 | 设为 `1` 时跳过所有在线更新槽位，强制以原始基础二进制冷启动 |

@@ -5,6 +5,29 @@ info:
   description: Single Source of Truth for Vernier management console and diagnostic endpoints.
 servers:
   - url: /api/admin
+tags:
+  - name: auth
+    description: Admin authentication and session management
+  - name: overview
+    description: Real-time telemetry overview, routing topology flows, and system events
+  - name: upstreams
+    description: Upstream providers, credential keys, model/ratio/group sync, probing, and balance checks
+  - name: groups
+    description: Route groups, strategies, bindings, and route simulation
+  - name: prices
+    description: Model base pricing rules and remote CCHP pricing catalog sync
+  - name: client-keys
+    description: Downstream client access keys
+  - name: sessions
+    description: Active prefix-affinity and Responses continuation sessions
+  - name: notifications
+    description: ServerChan Max alerting configuration and test delivery
+  - name: error-rules
+    description: Custom error governance rules
+  - name: logs
+    description: Request logs, attempt trails, forensics, and score traces
+  - name: system
+    description: System version, release channel preferences, self-update, and rollback management
 paths:
   /auth/status:
     get:
@@ -901,6 +924,7 @@ paths:
   /system/version:
     get:
       operationId: getSystemVersion
+      tags: [system]
       summary: Get current version, remote update availability, offline changelog notes, and self-update/rollback status
       parameters:
         - name: since
@@ -920,6 +944,7 @@ paths:
   /system/version/check:
     post:
       operationId: checkSystemVersion
+      tags: [system]
       summary: Trigger an immediate remote release changelog check (30s debounce)
       responses:
         "200":
@@ -934,6 +959,7 @@ paths:
   /system/version/preferences:
     put:
       operationId: updateVersionPreferences
+      tags: [system]
       summary: Update persistent update check toggle and release channel (stable or prerelease)
       requestBody:
         required: true
@@ -954,6 +980,7 @@ paths:
   /system/update:
     post:
       operationId: startSystemUpdate
+      tags: [system]
       summary: Download, verify SHA-256, run self-test, snapshot SQLite, and switch to a target release version
       requestBody:
         required: true
@@ -976,6 +1003,7 @@ paths:
   /system/update/rollback:
     post:
       operationId: rollbackSystemUpdate
+      tags: [system]
       summary: Manually roll back to previous stable slot or base binary (optionally restoring pre-upgrade SQLite backup) or dismiss an auto-rollback notice
       requestBody:
         required: false

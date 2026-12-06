@@ -3,7 +3,7 @@
 > 记录时间：`2026-12-02 17:18 UTC+8`
 
 ## ADR-001：后端语言、运行时状态与单二进制部署形态
-- **结论**：采用 `Go 1.27` 单二进制 + 进程内无锁原子调度态（MVCC 实时统计叠层 + 每 30s 及停机 Zstd 快照持久化）+ 纯 Go `modernc.org/sqlite`（WAL 模式，默认零外部依赖，同时通过 `uptrace/bun` + `jackc/pgx/v5` 支持 `DATABASE_URL=postgres://...` 切换 PostgreSQL），前端编译产物经 `go:embed` 内嵌。
+- **结论**：采用 `Go 1.26` 单二进制 + 进程内无锁原子调度态（MVCC 实时统计叠层 + 每 30s 及停机 Zstd 快照持久化）+ 纯 Go `modernc.org/sqlite`（WAL 模式，默认零外部依赖，同时通过 `uptrace/bun` + `jackc/pgx/v5` 支持 `DATABASE_URL=postgres://...` 切换 PostgreSQL），前端编译产物经 `go:embed` 内嵌。
 - **依据**：LLM API 转发核心瓶颈在上游百毫秒级 I/O 与长流式连接而非网关微秒级 CPU；Go 在流式并发对冲（赢家接管 `http.ResponseWriter`、败方 `context` 取消排空）与轻量服务器及本地开发环境下的秒级编译迭代上优势明显；内嵌 SQLite + 定期快照可实现零 Redis 依赖的亚微秒选路同时保证重启不丢失贝叶斯热态。
 
 ## ADR-002：协议接入与跨协议互转边界

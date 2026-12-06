@@ -14,6 +14,12 @@
   常数采用实证校准值：$c_F = 4.006$、$c_T = 2.471$、$c_R = 2.945$，速率计数器半衰时间常数 $\tau_{\text{rate}} = 14421.6\text{ s}$。到达率越高，$\tau_m$ 严格非增；任意正 $\lambda$ 下 $\tau_m \in (0, 86400]$。
 - **`INV-DECAY-02`（亚秒级 Overlay 实时可见）**：
   请求结果写入 `Recorder.Record(obs)` 后，**下一次 `Plan()` 调用必须立即可见该样本**（零等待后台周期重算），且不阻塞并发读路径。
+- **跨协议缓存命中率口径（`domain.PromptCacheHitRatio`）**：
+  - `MomentsOf(obs)` 统一调用 `internal/domain.PromptCacheHitRatio(obs.UpstreamProtocol, obs.InputTokens, obs.CacheReadTokens, obs.CacheWriteTokens)` 折算单次请求 Prompt Cache 命中率 $r \in [0, 1]$，按失败维度衰减因子 $e^{-\Delta t/\tau_F}$ 归并至 `CacheN` / `CacheSum` 并刷新 `CacheHitEMA = clamp(CacheSum / CacheN, 0, 1)`；执行器（`Engine`、`raw_relay`、`realtime_ws`）上报 `Observation` 时统一携带 `UpstreamProtocol` 及完整 `CacheReadTokens` / `CacheWriteTokens`。
+  - **分母定义**：
+    - `anthropic`（或协议缺失/上游异常返回 `cacheReadTokens > inputTokens` 时的防御性回退）：`inputTokens` 仅表示未命中缓存的输入 Token，总输入分母固定为 $\text{totalInput} = \text{inputTokens} + \text{cacheReadTokens} + \text{cacheWriteTokens}$；
+    - `openai_chat`、`openai_responses`、`gemini`：`inputTokens` 已包含缓存读取 Token，正常情况下（`cacheReadTokens <= inputTokens`）以 $\text{totalInput} = \text{inputTokens}$ 为分母。
+  - **纯 `cache_write` 冷请求与零样本规则**：凡 $\text{totalInput} > 0$ 均返回 `(clamp(cacheReadTokens / totalInput, 0, 1), true)` 并计入 `CacheN += 1`——其中**纯 `cache_write` 冷请求**（例如 Anthropic 首轮 `input=0, cache_read=0, cache_write>0`）以及普通冷请求（`cache_read=0`）均合法记为 `0%` 样本，避免只记录命中样本导致 `CacheHitEMA` 虚高；仅当 $\text{totalInput} \le 0$（如无 Token 统计的异常/拦截请求）时返回 `(0, false)` 不记入样本。
 
 ---
 

@@ -45,7 +45,7 @@
 - **`openai_responses` 长思考流预缓冲防误杀**：将 `ContentGate` 的 `PrebufferEvents` 默认上限由 `8` 提升至 `128`，使纯保活帧（`ping` / `keepalive` / `heartbeat`）在流式与流转非流聚合中仅计入 `10 MiB` 字节上限而不消耗前置事件配额，并补全 `IsValidStreamEvent` 对自定义工具增量（如 Codex `apply_patch` 的 `response.custom_tool_call_input.delta`、`mcp_call_arguments.delta`、`refusal.delta`）、工具动作类 `response.output_item.added`、含 `encrypted_content` 或非空摘要的 `response.output_item.done` 及带输出项 `response.incomplete` 的有效帧识别。
 
 ### 控制面与控制台修复
-- **优雅关闭立即释放活跃 SSE 连接**：`admin.Server` 新增 `Shutdown()` 关闭广播通道并注册至 `http.Server.RegisterOnShutdown`，使活跃的 `/api/events` SSE 客户端连接在在线自升级或进程退出时立即退出，消除此前固定拖满 15 秒优雅关闭超时的阻塞问题。
+- **优雅关闭立即释放活跃 SSE 连接**：`admin.Server` 新增 `Shutdown()` 关闭广播通道并注册至 `http.Server.RegisterOnShutdown`，使活跃的 `/api/admin/events` SSE 客户端连接在在线自升级或进程退出时立即退出，消除此前固定拖满 15 秒优雅关闭超时的阻塞问题。
 - **HeroUI v3.2 `<Switch>` 槽位结构统一与守护**：修正控制台全部抽屉、弹窗与页面的 `<Switch>` 组件结构（`<Switch.Control>` 置于 `<Switch.Content>` 内，`<Description>` 作为同级兄弟节点），并在 `arch_test.go` 新增 `TestHeroUISwitchAnatomy` 架构防回归检查。
 
 ## [0.1.0-beta.6] - 2026-12-04

@@ -17,7 +17,7 @@
 | `POST /v1/rerank` | `openai_chat` | `Authorization: Bearer` | 重排接口（透明直通转发） |
 | `POST /v1/images/generations` / `edits` | `openai_chat` | `Authorization: Bearer` | 图像生成与编辑（JSON / Multipart 透明直通转发） |
 | `POST /v1/audio/speech` / `transcriptions` / `translations` | `openai_chat` | `Authorization: Bearer` | 语音合成、转写与翻译（Multipart / 二进制流式转发） |
-| `GET /v1/realtime` | `openai_responses` | `Authorization: Bearer` / `Sec-WebSocket-Protocol` | OpenAI Realtime 全双工 WebSocket 代理 |
+| `GET /v1/realtime` | `openai_chat` | `Authorization: Bearer` / `Sec-WebSocket-Protocol` | OpenAI Realtime 全双工 WebSocket 代理 |
 | `GET /v1/models` | `meta` | `Bearer` 或 `x-api-key` | 返回当前下游 Key 允许访问分组聚合的去重模型目录 |
 
 - **规范执行契约（`internal/domain.ExecutionEngine`）**：`internal/ingress` 直接持有 `domain.ExecutionEngine` 接口并传递规范类型 `domain.ExecRequest` / `domain.RawExecRequest` / `domain.ExecResult` 与 `*executor.Engine` 交互，消除中间胶水适配层，统一由 `ExecResult.ToRequestLog` + `domain.EstimateCostUSD` 生成请求日志与计费估算。
@@ -49,6 +49,10 @@
   3. 超过 `FirstContentTimeout` 仍无有效增量（首包卡死）；
   4. SSE/JSON 解码损坏或上游连接中途重置。
 - **`INV-GATE-04`（提交后三协议原生 Keepalive）**：一旦进入已提交流态，上游每空闲 `5s` 自动向客户端下发协议原生保活帧（Anthropic `event: ping\ndata: {"type":"ping"}\n\n`，其余 SSE `: ping\n\n`），防止下游代理/客户端误断长思考流。
+- **终态事件即时收尾与防误判 `499`（`stream_gate.go`、`engine.go` & `raw_relay.go`）**：
+  - **终态事件识别**：`GatedStream.CommitAndRelay` 通过 `isTerminalStreamEvent` 识别各协议正常完结终态帧：通用 `[DONE]`、`openai_responses` 的 `response.completed` / `response.incomplete`、以及 `anthropic` 的 `message_stop`。
+  - **跨协议转 `openai_chat` 即时补发 `[DONE]` 并 `Flush`**：当跨协议转发目标 `inboundProto == openai_chat` 且上游终态事件写出时，若尚未下发 Chat 终态标记（`!wroteChatDone`），立即触发翻译器 `[DONE]` 尾块并写出唯一的 `data: [DONE]\n\n` 随即 `Flush`，消除等待远端上游关闭 TCP EOF 才补发 `[DONE]` 带来的尾延迟。
+  - **终态无错送达后不误判 `499`**：一旦终态事件无错写入并 `Flush`（`terminalDelivered = true`），若下游客户端或同机反向代理立即关闭连接触发 `ctx.Done()` / `context.Canceled`（早于远端上游 EOF），`CommitAndRelay` 按正常完结返回 `nil`；同时 `Engine` 与 `raw_relay` 仅在转发/写出阶段实际返回非空错误（`relayErr != nil` / `writeErr != nil`）且伴随 `context.Canceled` 时才记录 `499` / `client_canceled`，绝不将已完整送达的 `200` 响应覆盖为 `499`（真正的流中途断连仍正常记录 `499 client_canceled` 且不误罚上游密钥）。
 
 ---
 

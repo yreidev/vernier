@@ -83,7 +83,7 @@ docker compose --profile cluster up -d
 sudo ./scripts/install-linux.sh
 
 # 安装指定正式版或预发布版
-sudo ./scripts/install-linux.sh --version v0.1.0-beta.1
+sudo ./scripts/install-linux.sh --version v0.1.0-beta.10
 sudo ./scripts/install-linux.sh --version v0.2.0
 
 # 网络受限环境可指定镜像前缀
