@@ -42,6 +42,7 @@ describe("RoutingStrategyPicker dual-column strategy selector", () => {
     expect(screen.getByText("成功率优先")).toBeTruthy();
     expect(screen.getByText("首字速度优先")).toBeTruthy();
     expect(screen.getByText("手动")).toBeTruthy();
+    expect(screen.getByText("优先级数值越大越先调度")).toBeTruthy();
 
     const costCard = screen.getByRole("radio", { name: /价格优先/ });
     const manualCard = screen.getByRole("radio", { name: /手动/ });
@@ -170,6 +171,10 @@ describe("RoutingStrategyPicker dual-column strategy selector", () => {
     fireEvent.click(screen.getByTestId("strategy-panel-manual"));
 
     expect(screen.getByText("当前手动策略已启用静态优先级与权重")).toBeTruthy();
+    expect(
+      screen.getByText(/系统将按优先级数值降序（数值越大越先调度）依次尝试各上游/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/优先级数字升序/)).toBeNull();
     expect(
       screen.getByTestId("binding-priority-field-0").getAttribute("data-dimmed"),
     ).toBe("false");

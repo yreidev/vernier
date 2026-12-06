@@ -109,7 +109,7 @@ export function GroupBindingsSection({
           <Alert.Description>
             {isAuto
               ? "上方已选择「自动」路由目标，下方优先级与权重字段自动弱化不生效；切换至右侧「手动」卡片即可恢复编辑生效。"
-              : "系统将按优先级数字升序依次尝试各上游，并在同一优先级内按权重比例加权随机挑选。"}
+              : "系统将按优先级数值降序（数值越大越先调度）依次尝试各上游，并在同一优先级内按权重比例加权随机挑选。"}
           </Alert.Description>
         </Alert.Content>
       </Alert>

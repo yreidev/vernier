@@ -142,19 +142,14 @@ export const ERROR_CLASS_META: Record<string, string> = {
 
 export const REJECT_STAGE_META: Record<string, string> = {
   auth: "访问鉴权拦截",
-  client_auth: "访问密钥鉴权拦截",
-  rate_limit: "下游限速拦截",
-  client_rate_limit: "下游 RPM/TPM 限速拦截",
-  concurrency: "下游并发上限拦截",
-  model_policy: "模型白名单拦截",
-  group_policy: "分组访问权限拦截",
-  capability_filter: "模型能力不匹配拦截",
-  queue_full: "满载队列溢出拦截",
-  queue_timeout: "满载排队超时拦截",
-  no_candidate: "无可用上游候选拦截",
-  upstream: "上游执行阶段异常",
-  stream: "流式转发阶段中断",
-  client_cancel: "客户端主动断开",
+  group_acl: "分组访问权限拦截",
+  payload_parse: "请求载荷解析拦截",
+  model_acl: "模型白名单拦截",
+  client_concurrency: "下游并发上限拦截",
+  client_ratelimit: "下游 RPM/TPM 限速拦截",
+  no_candidates: "无可用上游候选拦截",
+  executor_unavailable: "执行引擎不可用拦截",
+  client_disconnect: "客户端主动断开",
 };
 
 export const UPSTREAM_TYPE_META: Record<

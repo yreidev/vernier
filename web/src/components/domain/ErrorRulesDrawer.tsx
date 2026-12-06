@@ -90,7 +90,7 @@ const RULE_TEMPLATES: RuleTemplate[] = [
     label: "429 限流冷却密钥",
     form: {
       name: "上游 429 限流冷却",
-      priority: 20,
+      priority: 180,
       statusCodesText: "429",
       keywordPattern: "rate_limit|too many requests|quota",
       action: "cooldown_key",
@@ -103,7 +103,7 @@ const RULE_TEMPLATES: RuleTemplate[] = [
     label: "模型无权限局部拉黑",
     form: {
       name: "模型不可用局部拉黑",
-      priority: 30,
+      priority: 160,
       statusCodesText: "403, 404",
       keywordPattern: "model_not_found|does not exist|not supported",
       action: "block_model",
@@ -116,7 +116,7 @@ const RULE_TEMPLATES: RuleTemplate[] = [
     label: "上下文超限大窗口兜底",
     form: {
       name: "上下文超限触发大窗口兜底",
-      priority: 10,
+      priority: 190,
       statusCodesText: "400",
       keywordPattern: "context_length_exceeded|maximum context length|prompt is too long",
       action: "context_exceeded",
@@ -129,7 +129,7 @@ const RULE_TEMPLATES: RuleTemplate[] = [
     label: "内容审查原样透传",
     form: {
       name: "内容策略拒绝原样透传不重试",
-      priority: 15,
+      priority: 200,
       statusCodesText: "400",
       keywordPattern: "content_policy|safety|moderation",
       action: "passthrough_stop",
@@ -142,7 +142,7 @@ const RULE_TEMPLATES: RuleTemplate[] = [
     label: "上游过载无罚换号",
     form: {
       name: "上游临时过载无罚换号",
-      priority: 25,
+      priority: 170,
       statusCodesText: "503, 529",
       keywordPattern: "overloaded|temporarily unavailable",
       action: "retry_switch",
@@ -388,7 +388,7 @@ export function ErrorRulesDrawer({
 
   const rules = useMemo(
     () =>
-      [...(rulesQuery.data?.items ?? [])].sort((a, b) => a.priority - b.priority),
+      [...(rulesQuery.data?.items ?? [])].sort((a, b) => b.priority - a.priority),
     [rulesQuery.data?.items],
   );
 
@@ -498,7 +498,7 @@ export function ErrorRulesDrawer({
                       value={form.priority}
                       onChange={(v) => setForm((p) => ({ ...p, priority: v ?? 100 }))}
                     >
-                      <Label>优先级（越小越优先）</Label>
+                      <Label>优先级（越大越优先）</Label>
                       <NumberField.Group>
                         <NumberField.DecrementButton />
                         <NumberField.Input />
