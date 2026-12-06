@@ -5,6 +5,19 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.11] - 2026-12-06
+
+修复控制台手动路由与自定义错误规则中的优先级排序方向矛盾，对齐请求日志拦截阶段中文映射枚举，消除外层 `NODE_ENV=production` 导致 Vitest 运行 React 19 单测失败的兼容性问题，并同步全套架构规格、OpenAPI 标签与部署文档。
+
+### 控制台与测试修复
+- **统一优先级降序展示与排序**：修正 `GroupBindingsSection` 手动策略联动横幅与 `ErrorRulesDrawer` 表单标签、客户端列表排序及预设模板刻度，全部对齐后端 `priority DESC`（数值越大越先调度/匹配）的真实语义，并补充 `ErrorRulesDrawer` 与 `RoutingStrategyPicker` 回归测试。
+- **请求日志拦截阶段映射对齐后端 SSoT**：将 `REJECT_STAGE_META` 完整对齐后端 `internal/ingress` / `internal/executor` 实际写入的 9 类 `reject_stage` 枚举（`auth`、`group_acl`、`payload_parse`、`model_acl`、`client_concurrency`、`client_ratelimit`、`no_candidates`、`executor_unavailable`、`client_disconnect`），移除未匹配旧键并补齐 `LogsPage` 列表与详情抽屉渲染测试。
+- **修复 `NODE_ENV=production` 下 Vitest 兼容**：在 `web/vite.config.ts` 中针对测试模式归一 `NODE_ENV=test`，避免外层环境变量携带 `NODE_ENV=production` 时 React 19 加载生产包触发 `React.act is not a function`，且不影响生产构建与开发服务器。
+
+### 规格与文档对齐
+- **架构规格与 OpenAPI 同步**：同步 `docs/specs/01~04` 至当前最新代码事实（`006` 迁移与 `model_prices.source`、`app_settings` 键名、跨协议 `PromptCacheHitRatio` 口径、`GET /v1/realtime` 协议与 `beta.10` 流终态收尾门控、Admin SSE 路由 `GET /api/admin/events` 及近期控制台能力），为 `openapi.yaml` 的 5 个系统版本/更新接口补全 `tags: [system]`。
+- **历史记录与部署文档修正**：修正 `DECISIONS.md`（Go 1.26）、`CHANGELOG.md`（`beta.7` 中 `/api/admin/events` 路径）、`README.md`（`UPDATE_CHANNEL` 预发布默认通道说明与镜像标签）、`docker-compose.yml` 与 `docs/deployment.md` 版本示例。
+
 ## [0.1.0-beta.10] - 2026-12-06
 
 修复流式与跨协议流响应正常完结后因下游立即关闭连接被误判为 `499 client_canceled` 的竞态问题，消除跨协议转 `openai_chat` 等待远端上游关闭 TCP EOF 才补发 `[DONE]` 的尾延迟。
