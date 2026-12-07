@@ -5,6 +5,15 @@
 - **正式版**（如 `0.1.0`、`0.2.0`）：面向所有 `stable` 通道用户，自动发布 GitHub `Latest` Release、滚动 `latest` 安装包与 GHCR `:latest` 镜像。
 - **预发布版**（如 `0.2.0-beta.1`、`0.2.0-rc.1`）：面向 `prerelease` 通道用户，仅发布 `Pre-release` 与精确镜像标签，不影响正式版用户。
 
+## [0.1.0-beta.12] - 2026-12-07
+
+修复 `openai_responses` 协议拨测请求体格式与流式 SSE 响应解析兼容性，并消除后台自愈探活与手动拨测重复调用 `RecordProbeResult` 引发的双倍扣分与 2 分钟冷却无限续期死循环。
+
+### 健康探活与调度修复
+- **兼容严格校验的 `openai_responses` 拨测请求与 SSE 响应**：将 `/v1/responses` 拨测负载由字符串简写改为标准消息数组 `input` 并显式启用 `stream: true`，同时支持校验 `HTTP 200` JSON 与 `text/event-stream` SSE 流响应（含空流、`response.failed` 与 `response.error.message` 提取）及 `20s` 默认拨测超时。
+- **优先选用密钥级 `ModelAllowlist` 拨测模型**：当上游未显式指定 `ProbeModel` 时，优先从当前密钥的 `ModelAllowlist` 挑选轻量文本模型再回退至渠道 `SupportedModels`，避免受限白名单密钥因探测越权模型误判失败。
+- **消除重复扣分与后台自愈冷却无限续期死循环**：后台自愈探活器（`Prober`）仅在拨测成功时解除既有冷却，失败时不再叠加额外探活惩罚或重置 2 分钟冷却窗口，确保冷却到期后自然退出轮询；管理端手动拨测接口复用 `Engine.ProbeKey` 单次健康状态更新结果，保留 `400/404/422` 参数/单模型错误不封禁整把密钥的保护语义。
+
 ## [0.1.0-beta.11] - 2026-12-06
 
 修复控制台手动路由与自定义错误规则中的优先级排序方向矛盾，对齐请求日志拦截阶段中文映射枚举，消除外层 `NODE_ENV=production` 导致 Vitest 运行 React 19 单测失败的兼容性问题，并同步全套架构规格、OpenAPI 标签与部署文档。

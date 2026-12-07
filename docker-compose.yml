@@ -1,12 +1,12 @@
 services:
   vernier:
-    image: ${VERNIER_IMAGE:-ghcr.io/yreidev/vernier:0.1.0-beta.11}
+    image: ${VERNIER_IMAGE:-ghcr.io/yreidev/vernier:0.1.0-beta.12}
     # Uncomment 'build' below only when building from local source (`docker compose up -d --build`):
     # build:
     #   context: .
     #   dockerfile: Dockerfile
     #   args:
-    #     VERSION: ${VERNIER_VERSION:-0.1.0-beta.11}
+    #     VERSION: ${VERNIER_VERSION:-0.1.0-beta.12}
     #     REPO_SLUG: yreidev/vernier
     container_name: vernier
     restart: unless-stopped
