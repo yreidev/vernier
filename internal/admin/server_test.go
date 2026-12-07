@@ -1157,6 +1157,14 @@ func TestAdmin_UpstreamsKeysSyncProbeResetAndClientKeys(t *testing.T) {
 		t.Fatalf("unexpected probe result: %+v, probedCalled=%v", probeResp, hl.probedCalled)
 	}
 
+	// Probe key when UpstreamOps already recorded health (e.g. real executor.Engine) -> must not double-record
+	ops.probeRes.HealthRecorded = true
+	rec = doJSON(http.MethodPost, "/api/admin/upstream-keys/"+keyView.Id+"/probe", `{"model":"claude-sonnet-4-20250514"}`)
+	if rec.Code != http.StatusOK || len(hl.probedCalled) != 1 {
+		t.Fatalf("expected admin handler not to duplicate RecordProbeResult when HealthRecorded=true, code=%d probedCalled=%v", rec.Code, hl.probedCalled)
+	}
+	ops.probeRes.HealthRecorded = false
+
 	// Reset health
 	rec = doJSON(http.MethodPost, "/api/admin/upstream-keys/"+keyView.Id+"/reset-health", "")
 	if rec.Code != http.StatusOK || len(hl.resetCalled) != 1 {

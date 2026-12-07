@@ -875,6 +875,121 @@ func TestProbeKey_OpenAIResponsesNullErrorAndCleanErrorMessages(t *testing.T) {
 	}
 }
 
+func TestProbeKey_CodexResponsesArraySSEAndSelfHealingNoInfiniteCooldown(t *testing.T) {
+	var mode atomic.Int32 // 0 = SSE ok, 1 = SSE response.failed, 2 = HTTP 400 client invalid, 3 = HTTP 402 payment
+	sseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !gjson.GetBytes(body, "input").IsArray() {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"Codex Responses 的 input 必须是数组，不支持字符串或单对象简写。"}}`)
+			return
+		}
+		if !gjson.GetBytes(body, "stream").Bool() {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"Codex Responses 仅支持流式请求。请省略 stream 或将其设为 true。"}}`)
+			return
+		}
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"error\":null}}\n\n")
+			fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"error\":null,\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}]}}\n\n")
+		case 1:
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"upstream stream quota error\"}}}\n\n")
+		case 2:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"error":{"message":"bad parameter"}}`)
+		case 3:
+			w.WriteHeader(http.StatusPaymentRequired)
+			fmt.Fprint(w, `{"error":{"message":"总消费上限已达到"}}`)
+		}
+	}))
+	defer sseSrv.Close()
+
+	ht := health.NewTracker()
+	eng := NewEngine(EngineDeps{Health: ht})
+
+	up := &domain.Upstream{
+		ID:              "u-cc2",
+		Name:            "cc2",
+		Protocol:        domain.ProtocolOpenAIResponses,
+		BaseURL:         sseSrv.URL,
+		SupportedModels: []string{"gpt-5.6-sol", "gpt-6-astra"},
+		Enabled:         true,
+	}
+	key := &domain.UpstreamKey{
+		ID:             "k-cc2",
+		UpstreamID:     "u-cc2",
+		Name:           "cc2",
+		SecretPlain:    "sk-cc2",
+		ModelAllowlist: []string{"gpt-6-astra"},
+		MaxConcurrency: 10,
+		Enabled:        true,
+	}
+
+	// 1. Direct ProbeKey respects key.ModelAllowlist, sends array input + stream:true, and accepts SSE 200.
+	resOK := eng.ProbeKey(context.Background(), up, key, "")
+	if !resOK.OK || resOK.Model != "gpt-6-astra" || !resOK.HealthRecorded {
+		t.Fatalf("expected SSE Responses ProbeKey OK with allowlist model gpt-6-astra, got %+v", resOK)
+	}
+
+	// 2. Direct ProbeKey on HTTP 400 must NOT ban the key.
+	mode.Store(2)
+	res400 := eng.ProbeKey(context.Background(), up, key, "")
+	if res400.OK || !res400.HealthRecorded {
+		t.Fatalf("expected failed ProbeKey with HealthRecorded=true on 400, got %+v", res400)
+	}
+	if hv := ht.Evaluate("k-cc2", "gpt-6-astra", 10, time.Now()); hv.Tier != domain.TierHealthy || hv.CooldownRemainingSec != 0 {
+		t.Fatalf("expected 400 probe rejection not to cool down key, got %+v", hv)
+	}
+
+	// 3. Direct ProbeKey on SSE response.failed extracts response.error.message and cools down key once.
+	mode.Store(1)
+	resSSEFail := eng.ProbeKey(context.Background(), up, key, "")
+	if resSSEFail.OK || resSSEFail.Error != "upstream stream quota error" {
+		t.Fatalf("expected SSE response.failed message extraction, got %+v", resSSEFail)
+	}
+	hvAfterFail := ht.Evaluate("k-cc2", "gpt-6-astra", 10, time.Now())
+	if hvAfterFail.Tier != domain.TierBanned || hvAfterFail.Score < 70 {
+		t.Fatalf("expected single probe penalty (score ~76, not double-penalized), got %+v", hvAfterFail)
+	}
+
+	// 4. Background self-healing prober failing with 402 must NOT stack penalties or extend CooldownUntil forever;
+	//    once upstream recovers (mode=0), prober immediately clears cooldown.
+	ht.ResetKey("k-cc2")
+	baseNow := time.Now()
+	shortCooldownEnd := baseNow.Add(30 * time.Second)
+	ht.RecordFailure("k-cc2", "gpt-6-astra", domain.ErrClassRateLimit, http.StatusTooManyRequests, 30*time.Second, baseNow)
+
+	prober := health.NewProber(ht, func(kid string) (*domain.Upstream, *domain.UpstreamKey, bool) {
+		if kid == "k-cc2" {
+			return up, key, true
+		}
+		return nil, nil, false
+	}, eng.HealthProbeFunc(), health.DefaultProbeInterval)
+
+	mode.Store(3) // 402 quota exhausted during background probe
+	prober.RunOnce(context.Background())
+
+	hvDuring := ht.Evaluate("k-cc2", "gpt-6-astra", 10, baseNow.Add(1*time.Second))
+	if hvDuring.CooldownUntil.After(shortCooldownEnd.Add(time.Second)) {
+		t.Fatalf("background failed probe must not extend existing 30s cooldown to 2m+, got CooldownUntil=%v want<=%v", hvDuring.CooldownUntil, shortCooldownEnd)
+	}
+	// After the original 30s cooldown elapses without new traffic, key must naturally exit cooldown.
+	if hvExpired := ht.Evaluate("k-cc2", "gpt-6-astra", 10, shortCooldownEnd.Add(time.Second)); hvExpired.Tier == domain.TierBanned {
+		t.Fatalf("expected key to exit cooldown naturally after original window without infinite probe loop, got %+v", hvExpired)
+	}
+
+	// Put back into cooldown, then let upstream recover -> background prober immediately heals key.
+	ht.RecordFailure("k-cc2", "gpt-6-astra", domain.ErrClassPayment, http.StatusPaymentRequired, 0, time.Now())
+	mode.Store(0)
+	prober.RunOnce(context.Background())
+	if hvHealed := ht.Evaluate("k-cc2", "gpt-6-astra", 10, time.Now()); hvHealed.Tier != domain.TierHealthy || hvHealed.CooldownRemainingSec != 0 {
+		t.Fatalf("expected recovered SSE probe to clear payment cooldown immediately, got %+v", hvHealed)
+	}
+}
+
 // --- Phase D Mock Collaborators ---
 
 type mockExtendedRouting struct {

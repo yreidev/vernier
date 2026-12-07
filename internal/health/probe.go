@@ -91,7 +91,7 @@ func (p *Prober) RunOnce(ctx context.Context) {
 		if !found || upstream == nil || key == nil || !upstream.Enabled || !key.Enabled {
 			continue
 		}
-		model := chooseProbeModel(upstream)
+		model := chooseProbeModel(upstream, key)
 
 		sem <- struct{}{}
 		wg.Add(1)
@@ -103,33 +103,46 @@ func (p *Prober) RunOnce(ctx context.Context) {
 			defer cancel()
 
 			ok, latencyMs, _ := p.probeFn(probeCtx, up, k, m)
-			p.tracker.RecordProbeResult(kid, m, ok, latencyMs, p.nowFn())
+			if ok {
+				p.tracker.RecordProbeResult(kid, m, true, latencyMs, p.nowFn())
+			}
 		}(keyID, upstream, key, model)
 	}
 
 	wg.Wait()
 }
 
-func chooseProbeModel(up *domain.Upstream) string {
+func chooseProbeModel(up *domain.Upstream, key *domain.UpstreamKey) string {
 	if up == nil {
 		return ""
 	}
 	if up.ProbeModel != "" {
 		return up.ProbeModel
 	}
-	for _, kw := range []string{"gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini", "haiku", "flash", "mini"} {
-		for _, m := range up.SupportedModels {
+	pickFrom := func(models []string) string {
+		for _, kw := range []string{"gpt-4o-mini", "gpt-4.1-mini", "gpt-5-mini", "haiku", "flash", "mini"} {
+			for _, m := range models {
+				lower := strings.ToLower(m)
+				if m != "" && !strings.Contains(m, "*") && strings.Contains(lower, kw) && !strings.Contains(lower, "embedding") {
+					return m
+				}
+			}
+		}
+		for _, m := range models {
 			lower := strings.ToLower(m)
-			if m != "" && !strings.Contains(m, "*") && strings.Contains(lower, kw) && !strings.Contains(lower, "embedding") {
+			if m != "" && !strings.Contains(m, "*") && lower != "auto" && !strings.Contains(lower, "embedding") {
 				return m
 			}
 		}
+		return ""
 	}
-	for _, m := range up.SupportedModels {
-		lower := strings.ToLower(m)
-		if m != "" && !strings.Contains(m, "*") && lower != "auto" && !strings.Contains(lower, "embedding") {
+	if key != nil && len(key.ModelAllowlist) > 0 {
+		if m := pickFrom(key.ModelAllowlist); m != "" {
 			return m
 		}
+	}
+	if m := pickFrom(up.SupportedModels); m != "" {
+		return m
 	}
 	switch up.Protocol {
 	case domain.ProtocolAnthropic:

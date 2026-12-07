@@ -207,6 +207,8 @@ func extractErrorMessage(body []byte) string {
 			"error.detail",
 			"error.code",
 			"error.type",
+			"response.error.message",
+			"response.error.code",
 			"message",
 			"msg",
 			"detail",

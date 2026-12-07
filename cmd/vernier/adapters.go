@@ -419,11 +419,12 @@ func (a *adminUpstreamOpsAdapter) ProbeKey(ctx context.Context, upstream *domain
 		})
 	}
 	return admin.ProbeResult{
-		Ok:         res.OK,
-		StatusCode: res.StatusCode,
-		LatencyMs:  int(res.LatencyMs),
-		Model:      res.Model,
-		Error:      res.Error,
+		Ok:             res.OK,
+		StatusCode:     res.StatusCode,
+		LatencyMs:      int(res.LatencyMs),
+		Model:          res.Model,
+		Error:          res.Error,
+		HealthRecorded: res.HealthRecorded,
 	}
 }
 

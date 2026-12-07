@@ -318,6 +318,46 @@ func TestINV_HEALTH_05_RealTrafficOverridesProbeAndProber(t *testing.T) {
 	if hvRecovered.Tier != domain.TierHealthy || !hvRecovered.CooldownUntil.IsZero() {
 		t.Fatalf("expected successful probe to clear cooldown immediately, got %+v", hvRecovered)
 	}
+
+	// Case 4: Failed background probe respects key.ModelAllowlist and must NOT extend CooldownUntil or stack penalties.
+	tFail := time.Now()
+	tr.RecordFailure("k-fail-probe", "gpt-6-astra", domain.ErrClassRateLimit, 429, 25*time.Second, tFail)
+	beforeHV := tr.Evaluate("k-fail-probe", "gpt-6-astra", 10, tFail)
+	var chosenModel string
+	upAllow := &domain.Upstream{
+		ID:              "up2",
+		Protocol:        domain.ProtocolOpenAIResponses,
+		SupportedModels: []string{"gpt-5.6-sol", "gpt-6-astra"},
+		Enabled:         true,
+	}
+	keyAllow := &domain.UpstreamKey{
+		ID:             "k-fail-probe",
+		UpstreamID:     "up2",
+		ModelAllowlist: []string{"gpt-6-astra"},
+		Enabled:        true,
+	}
+	failProber := NewProber(
+		tr,
+		func(keyID string) (*domain.Upstream, *domain.UpstreamKey, bool) {
+			if keyID == "k-fail-probe" {
+				return upAllow, keyAllow, true
+			}
+			return nil, nil, false
+		},
+		func(_ context.Context, _ *domain.Upstream, _ *domain.UpstreamKey, m string) (bool, float64, error) {
+			chosenModel = m
+			return false, 18.0, nil
+		},
+		DefaultProbeInterval,
+	)
+	failProber.RunOnce(context.Background())
+	if chosenModel != "gpt-6-astra" {
+		t.Fatalf("expected prober to choose key allowlist model gpt-6-astra, got %q", chosenModel)
+	}
+	afterHV := tr.Evaluate("k-fail-probe", "gpt-6-astra", 10, tFail)
+	if !afterHV.CooldownUntil.Equal(beforeHV.CooldownUntil) || afterHV.Score != beforeHV.Score {
+		t.Fatalf("failed background probe must not extend cooldown or stack extra penalties: before=%+v after=%+v", beforeHV, afterHV)
+	}
 }
 
 func TestTrackerSnapshotRestoreZstd(t *testing.T) {

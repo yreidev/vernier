@@ -117,11 +117,12 @@ type Store interface {
 
 // ProbeResult captures the outcome of an active single-key upstream probe.
 type ProbeResult struct {
-	Ok         bool
-	StatusCode int
-	LatencyMs  int
-	Model      string
-	Error      string
+	Ok             bool
+	StatusCode     int
+	LatencyMs      int
+	Model          string
+	Error          string
+	HealthRecorded bool
 }
 
 // UpstreamOps defines executor-side operations invoked from the admin API.

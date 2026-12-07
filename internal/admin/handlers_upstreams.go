@@ -812,7 +812,7 @@ func (s *Server) ProbeUpstreamKey(ctx context.Context, request gen.ProbeUpstream
 	if res.Model == "" {
 		res.Model = model
 	}
-	if s.health != nil {
+	if s.health != nil && !res.HealthRecorded {
 		s.health.RecordProbeResult(key.ID, res.Model, res.Ok, float64(res.LatencyMs), s.nowFn())
 	}
 
